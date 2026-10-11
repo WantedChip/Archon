@@ -6,7 +6,7 @@ pub mod languages;
 pub use error::ParserError;
 pub use languages::{
     DiagnosticSeverity, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
-    TypeScriptParser,
+    PythonParser, TypeScriptParser,
 };
 
 #[cfg(test)]
@@ -23,5 +23,11 @@ mod tests {
     fn test_typescript_parser_instantiation() {
         let parser = TypeScriptParser::new();
         assert_eq!(parser.language_id(), "typescript");
+    }
+
+    #[test]
+    fn test_python_parser_instantiation() {
+        let parser = PythonParser::new();
+        assert_eq!(parser.language_id(), "python");
     }
 }

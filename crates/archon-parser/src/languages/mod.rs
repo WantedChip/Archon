@@ -3,8 +3,10 @@
 //! Provides the core [`LanguageParser`] trait and intermediate representations ([`ParseResult`],
 //! [`ParsedDependency`], [`ParserDiagnostic`]) connecting Tree-Sitter CSTs to `archon-core` IR models.
 
+pub mod python;
 pub mod typescript;
 
+pub use python::PythonParser;
 pub use typescript::TypeScriptParser;
 
 use serde::{Deserialize, Serialize};
