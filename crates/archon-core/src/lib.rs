@@ -9,7 +9,9 @@ pub mod graph;
 pub mod types;
 
 pub use error::{ArchonError, Result};
-pub use graph::{DependencyEdge, EdgeKind};
+pub use graph::{
+    CodeGraph, CodeGraphBuilder, DependencyEdge, EdgeKind, GraphEdge, GraphNode, GraphNodeKind,
+};
 pub use types::{
     DependencyKind, EntityKind, EntityNode, Position, Span, SymbolPath, SymbolTable, Visibility,
 };
