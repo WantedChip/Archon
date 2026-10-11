@@ -1,0 +1,19 @@
+# Dependencies and build artifacts
+target/
+dist/
+node_modules/
+*.wasm
+
+# Environment variables & secrets (never committed)
+.env
+.env.local
+*.env
+
+# Local agent planning materials (strictly private)
+.agents/
+
+# IDE and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
