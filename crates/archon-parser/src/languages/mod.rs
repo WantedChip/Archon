@@ -5,10 +5,12 @@
 
 pub mod go;
 pub mod python;
+pub mod rust;
 pub mod typescript;
 
 pub use go::GoParser;
 pub use python::PythonParser;
+pub use rust::RustParser;
 pub use typescript::TypeScriptParser;
 
 use serde::{Deserialize, Serialize};
