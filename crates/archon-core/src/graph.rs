@@ -2,7 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::types::relation::{DependencyEdge, DependencyKind};
+
 /// Classification of a dependency relationship between entities.
+///
+/// Retained for backward compatibility with graph algorithms and legacy edge representations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EdgeKind {
     /// Static module or package import.
@@ -17,11 +21,72 @@ pub enum EdgeKind {
     Export,
 }
 
-/// Weight assigned to directed dependency edges in the architectural graph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DependencyEdge {
-    /// The specific relationship kind represented by this edge.
-    pub kind: EdgeKind,
-    /// Number of occurrences or references contributing to this edge.
-    pub count: usize,
+impl From<EdgeKind> for DependencyKind {
+    fn from(kind: EdgeKind) -> Self {
+        match kind {
+            EdgeKind::Import => DependencyKind::RuntimeImport,
+            EdgeKind::Call => DependencyKind::Call,
+            EdgeKind::Inherits => DependencyKind::Extends,
+            EdgeKind::TypeReference => DependencyKind::TypeOnlyImport,
+            EdgeKind::Export => DependencyKind::RuntimeImport,
+        }
+    }
+}
+
+impl From<DependencyKind> for EdgeKind {
+    fn from(kind: DependencyKind) -> Self {
+        match kind {
+            DependencyKind::RuntimeImport | DependencyKind::DynamicImport => EdgeKind::Import,
+            DependencyKind::TypeOnlyImport => EdgeKind::TypeReference,
+            DependencyKind::Call => EdgeKind::Call,
+            DependencyKind::Extends | DependencyKind::Implements => EdgeKind::Inherits,
+            DependencyKind::Instantiates => EdgeKind::Call,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_edge_kind_conversions() {
+        assert_eq!(
+            DependencyKind::from(EdgeKind::Import),
+            DependencyKind::RuntimeImport
+        );
+        assert_eq!(DependencyKind::from(EdgeKind::Call), DependencyKind::Call);
+        assert_eq!(
+            DependencyKind::from(EdgeKind::Inherits),
+            DependencyKind::Extends
+        );
+        assert_eq!(
+            DependencyKind::from(EdgeKind::TypeReference),
+            DependencyKind::TypeOnlyImport
+        );
+        assert_eq!(
+            DependencyKind::from(EdgeKind::Export),
+            DependencyKind::RuntimeImport
+        );
+
+        assert_eq!(
+            EdgeKind::from(DependencyKind::RuntimeImport),
+            EdgeKind::Import
+        );
+        assert_eq!(
+            EdgeKind::from(DependencyKind::DynamicImport),
+            EdgeKind::Import
+        );
+        assert_eq!(
+            EdgeKind::from(DependencyKind::TypeOnlyImport),
+            EdgeKind::TypeReference
+        );
+        assert_eq!(EdgeKind::from(DependencyKind::Call), EdgeKind::Call);
+        assert_eq!(EdgeKind::from(DependencyKind::Extends), EdgeKind::Inherits);
+        assert_eq!(
+            EdgeKind::from(DependencyKind::Implements),
+            EdgeKind::Inherits
+        );
+        assert_eq!(EdgeKind::from(DependencyKind::Instantiates), EdgeKind::Call);
+    }
 }

@@ -6,9 +6,13 @@
 
 pub mod error;
 pub mod graph;
+pub mod types;
 
 pub use error::{ArchonError, Result};
 pub use graph::{DependencyEdge, EdgeKind};
+pub use types::{
+    DependencyKind, EntityKind, EntityNode, Position, Span, SymbolPath, SymbolTable, Visibility,
+};
 
 #[cfg(test)]
 mod tests {
@@ -23,10 +27,12 @@ mod tests {
     #[test]
     fn test_dependency_edge_initialization() {
         let edge = DependencyEdge {
-            kind: EdgeKind::Import,
+            kind: DependencyKind::RuntimeImport,
             count: 3,
+            location: None,
         };
-        assert_eq!(edge.kind, EdgeKind::Import);
+        assert_eq!(edge.kind, DependencyKind::RuntimeImport);
         assert_eq!(edge.count, 3);
+        assert_eq!(edge.location, None);
     }
 }
