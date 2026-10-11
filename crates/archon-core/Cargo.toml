@@ -1,0 +1,16 @@
+[package]
+name = "archon-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Pure graph algorithms, AST intermediate representation, rule engine, and cycle detection for Archon"
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+petgraph.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "archon-parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Tree-Sitter multi-language parsers and polyglot path resolution adapters for Archon"
+
+[dependencies]
+archon-core.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

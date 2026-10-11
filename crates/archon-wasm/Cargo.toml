@@ -1,0 +1,18 @@
+[package]
+name = "archon-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "WebAssembly bridge for in-browser playground execution of Archon"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+archon-core.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

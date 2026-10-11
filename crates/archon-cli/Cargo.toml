@@ -1,0 +1,22 @@
+[package]
+name = "archon-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Command-line interface and terminal telemetry for Archon"
+
+[[bin]]
+name = "archon"
+path = "src/main.rs"
+
+[dependencies]
+archon-core.workspace = true
+archon-parser.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

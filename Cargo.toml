@@ -1,0 +1,47 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/archon-core",
+    "crates/archon-parser",
+    "crates/archon-cli",
+    "crates/archon-lsp",
+    "crates/archon-wasm",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+authors = ["WantedChip"]
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal workspace crates
+archon-core = { path = "crates/archon-core", version = "0.1.0" }
+archon-parser = { path = "crates/archon-parser", version = "0.1.0" }
+
+# External shared dependencies
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+petgraph = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tracing = "0.1"
+tree-sitter = "0.24"
+wasm-bindgen = "0.2"
+
+[workspace.lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

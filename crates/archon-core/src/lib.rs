@@ -1,0 +1,32 @@
+//! Core architectural analysis engine, graph abstractions, and rule verification for Archon.
+//!
+//! This crate is strictly decoupled from operating system filesystem I/O (`std::fs`),
+//! threading primitives, and native C bindings to maintain 100% `wasm32-unknown-unknown`
+//! compatibility.
+
+pub mod error;
+pub mod graph;
+
+pub use error::{ArchonError, Result};
+pub use graph::{DependencyEdge, EdgeKind};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_error_formatting() {
+        let err = ArchonError::ParseError("unexpected token".to_string());
+        assert_eq!(err.to_string(), "Parse error: unexpected token");
+    }
+
+    #[test]
+    fn test_dependency_edge_initialization() {
+        let edge = DependencyEdge {
+            kind: EdgeKind::Import,
+            count: 3,
+        };
+        assert_eq!(edge.kind, EdgeKind::Import);
+        assert_eq!(edge.count, 3);
+    }
+}
