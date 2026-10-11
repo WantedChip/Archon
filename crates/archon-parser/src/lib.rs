@@ -1,8 +1,13 @@
 //! Multi-language AST parsing and polyglot path resolution adapters for Archon.
 
 pub mod error;
+pub mod languages;
 
 pub use error::ParserError;
+pub use languages::{
+    DiagnosticSeverity, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
+    TypeScriptParser,
+};
 
 #[cfg(test)]
 mod tests {
@@ -12,5 +17,11 @@ mod tests {
     fn test_parser_error_display() {
         let err = ParserError::UnsupportedLanguage("ruby".to_string());
         assert_eq!(err.to_string(), "Unsupported language: ruby");
+    }
+
+    #[test]
+    fn test_typescript_parser_instantiation() {
+        let parser = TypeScriptParser::new();
+        assert_eq!(parser.language_id(), "typescript");
     }
 }

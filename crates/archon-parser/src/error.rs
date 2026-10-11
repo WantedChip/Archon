@@ -26,6 +26,10 @@ pub enum ParserError {
         /// Reason for failure.
         reason: String,
     },
+
+    /// Tree-sitter engine or grammar initialization failure.
+    #[error("Tree-sitter error: {0}")]
+    TreeSitterError(String),
 }
 
 impl From<ParserError> for archon_core::ArchonError {

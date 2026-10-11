@@ -9,7 +9,10 @@ description = "Tree-Sitter multi-language parsers and polyglot path resolution a
 
 [dependencies]
 archon-core.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+tree-sitter.workspace = true
+tree-sitter-typescript.workspace = true
 
 [lints]
 workspace = true
