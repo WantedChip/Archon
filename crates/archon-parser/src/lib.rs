@@ -5,7 +5,7 @@ pub mod languages;
 
 pub use error::ParserError;
 pub use languages::{
-    DiagnosticSeverity, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
+    DiagnosticSeverity, GoParser, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
     PythonParser, TypeScriptParser,
 };
 
@@ -29,5 +29,11 @@ mod tests {
     fn test_python_parser_instantiation() {
         let parser = PythonParser::new();
         assert_eq!(parser.language_id(), "python");
+    }
+
+    #[test]
+    fn test_go_parser_instantiation() {
+        let parser = GoParser::new();
+        assert_eq!(parser.language_id(), "go");
     }
 }
