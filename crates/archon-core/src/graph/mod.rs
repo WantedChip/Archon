@@ -6,12 +6,17 @@
 pub mod builder;
 pub mod cycle;
 pub mod edge;
+pub mod export;
 pub mod impact;
 pub mod node;
 
 pub use builder::CodeGraphBuilder;
 pub use cycle::{CycleBreakPoint, CycleDetector, CycleStep, DetectedCycle};
 pub use edge::{DependencyEdge, DependencyKind, EdgeKind, GraphEdge};
+pub use export::{
+    layer_color, AggregationMode, ExportConfig, ExportEdge, ExportFormat, ExportGraph, ExportNode,
+    ExportOptions, GraphExporter, JsonEdge, JsonGraph, JsonNode,
+};
 pub use impact::{ImpactAnalyzer, ImpactConfig};
 pub use node::{GraphNode, GraphNodeKind};
 pub use petgraph::graph::NodeIndex;
@@ -357,6 +362,47 @@ impl CodeGraph {
         config: ImpactConfig,
     ) -> Result<ImpactReport> {
         ImpactAnalyzer::with_config(config).analyze(self, target)
+    }
+
+    /// Exports the graph to Mermaid diagram format using the provided options.
+    pub fn export_mermaid(&self, options: &ExportOptions) -> Result<String> {
+        GraphExporter::new(options.clone()).export_mermaid(self)
+    }
+
+    /// Exports the graph to Graphviz DOT syntax using the provided options.
+    pub fn export_dot(&self, options: &ExportOptions) -> Result<String> {
+        GraphExporter::new(options.clone()).export_dot(self)
+    }
+
+    /// Exports the graph to node-link JSON format using the provided options.
+    pub fn export_json(&self, options: &ExportOptions) -> Result<String> {
+        GraphExporter::new(options.clone()).export_json(self)
+    }
+
+    /// Exports the graph with custom options and target format.
+    pub fn export_with_options(&self, options: &ExportOptions) -> Result<String> {
+        GraphExporter::new(options.clone()).export(self)
+    }
+
+    /// Exports the graph to the specified format with default options.
+    pub fn export(&self, format: ExportFormat) -> Result<String> {
+        let options = ExportOptions::new(format);
+        GraphExporter::new(options).export(self)
+    }
+
+    /// Convenience method to generate default Mermaid flowchart (`flowchart TD`).
+    pub fn to_mermaid(&self) -> Result<String> {
+        self.export_mermaid(&ExportOptions::mermaid())
+    }
+
+    /// Convenience method to generate default Graphviz DOT syntax.
+    pub fn to_dot(&self) -> Result<String> {
+        self.export_dot(&ExportOptions::dot())
+    }
+
+    /// Convenience method to generate default node-link JSON.
+    pub fn to_json(&self) -> Result<String> {
+        self.export_json(&ExportOptions::json())
     }
 }
 

@@ -16,8 +16,10 @@ pub use config::{
 };
 pub use error::{ArchonError, Result};
 pub use graph::{
-    CodeGraph, CodeGraphBuilder, CycleBreakPoint, CycleDetector, CycleStep, DependencyEdge,
-    DetectedCycle, EdgeKind, GraphEdge, GraphNode, GraphNodeKind, ImpactAnalyzer, ImpactConfig,
+    layer_color, AggregationMode, CodeGraph, CodeGraphBuilder, CycleBreakPoint, CycleDetector,
+    CycleStep, DependencyEdge, DetectedCycle, EdgeKind, ExportConfig, ExportEdge, ExportFormat,
+    ExportGraph, ExportNode, ExportOptions, GraphEdge, GraphExporter, GraphNode, GraphNodeKind,
+    ImpactAnalyzer, ImpactConfig, JsonEdge, JsonGraph, JsonNode,
 };
 pub use rules::{
     extract_package_root, get_internal_enclosing_dir, BoundaryEvaluator, BoundaryViolation,
