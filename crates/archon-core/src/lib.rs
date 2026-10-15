@@ -17,7 +17,7 @@ pub use config::{
 pub use error::{ArchonError, Result};
 pub use graph::{
     CodeGraph, CodeGraphBuilder, CycleBreakPoint, CycleDetector, CycleStep, DependencyEdge,
-    DetectedCycle, EdgeKind, GraphEdge, GraphNode, GraphNodeKind,
+    DetectedCycle, EdgeKind, GraphEdge, GraphNode, GraphNodeKind, ImpactAnalyzer, ImpactConfig,
 };
 pub use rules::{
     extract_package_root, get_internal_enclosing_dir, BoundaryEvaluator, BoundaryViolation,
@@ -26,7 +26,8 @@ pub use rules::{
     SuppressionTable, SuppressionViolation, Violation, ViolationSummary,
 };
 pub use types::{
-    DependencyKind, EntityKind, EntityNode, Position, Span, SymbolPath, SymbolTable, Visibility,
+    AffectedEntity, DependencyKind, EntityKind, EntityNode, ImpactReport, ImpactStatistics,
+    ImpactedNode, Position, Span, SymbolPath, SymbolTable, Visibility,
 };
 
 #[cfg(test)]

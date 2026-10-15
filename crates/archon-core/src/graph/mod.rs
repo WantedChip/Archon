@@ -6,11 +6,13 @@
 pub mod builder;
 pub mod cycle;
 pub mod edge;
+pub mod impact;
 pub mod node;
 
 pub use builder::CodeGraphBuilder;
 pub use cycle::{CycleBreakPoint, CycleDetector, CycleStep, DetectedCycle};
 pub use edge::{DependencyEdge, DependencyKind, EdgeKind, GraphEdge};
+pub use impact::{ImpactAnalyzer, ImpactConfig};
 pub use node::{GraphNode, GraphNodeKind};
 pub use petgraph::graph::NodeIndex;
 pub use petgraph::stable_graph::EdgeIndex;
@@ -21,6 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::error::{ArchonError, Result};
+use crate::types::ImpactReport;
 
 /// Directed dependency graph tracking files, syntactic entities, and architectural relations.
 ///
@@ -340,6 +343,20 @@ impl CodeGraph {
     pub fn clear(&mut self) {
         self.graph.clear();
         self.id_to_index.clear();
+    }
+
+    /// Analyzes the downstream blast-radius impact of mutating the specified symbol or file.
+    pub fn analyze_impact(&self, target: &str) -> Result<ImpactReport> {
+        ImpactAnalyzer::new().analyze(self, target)
+    }
+
+    /// Analyzes the downstream blast-radius impact with custom configuration.
+    pub fn analyze_impact_with_config(
+        &self,
+        target: &str,
+        config: ImpactConfig,
+    ) -> Result<ImpactReport> {
+        ImpactAnalyzer::with_config(config).analyze(self, target)
     }
 }
 
