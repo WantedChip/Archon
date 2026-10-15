@@ -1,0 +1,329 @@
+//! Diagnostic data structures and violation models for Archon rule evaluation.
+//!
+//! Defines:
+//! - [`BoundaryViolation`]: Detailed diagnostic for an illegal cross-layer dependency.
+//! - [`Violation`]: Top-level diagnostic enum for all architectural violations.
+//! - [`ViolationSummary`]: Aggregated counts and summary telemetry across severity levels.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::RuleSeverity;
+use crate::types::Span;
+
+/// An architectural boundary violation where a dependency violates layer constraints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundaryViolation {
+    /// Name or identifier of the rule that was violated, if specified in configuration.
+    pub rule_name: Option<String>,
+    /// The architectural layer originating the dependency (source).
+    pub from_layer: String,
+    /// The architectural layer being targeted by the dependency (target).
+    pub to_layer: String,
+    /// Path of the source file containing the violating import or dependency.
+    pub from_file: String,
+    /// Path of the target file being imported, if known.
+    pub to_file: Option<String>,
+    /// Name of the imported symbol or entity, if known.
+    pub target_symbol: Option<String>,
+    /// Precise source code span of the import statement or dependency call site.
+    pub span: Option<Span>,
+    /// 1-based line number of the import statement, if available.
+    pub line: Option<usize>,
+    /// 1-based column number of the import statement, if available.
+    pub column: Option<usize>,
+    /// Diagnostic severity of the violation (`error`, `warn`, `info`, `off`).
+    pub severity: RuleSeverity,
+    /// Actionable human-readable explanation of why this dependency is forbidden.
+    pub message: String,
+}
+
+impl BoundaryViolation {
+    /// Creates a new `BoundaryViolation` with basic required attributes.
+    pub fn new(
+        from_layer: impl Into<String>,
+        to_layer: impl Into<String>,
+        from_file: impl Into<String>,
+        severity: RuleSeverity,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            rule_name: None,
+            from_layer: from_layer.into(),
+            to_layer: to_layer.into(),
+            from_file: from_file.into(),
+            to_file: None,
+            target_symbol: None,
+            span: None,
+            line: None,
+            column: None,
+            severity,
+            message: message.into(),
+        }
+    }
+
+    /// Attaches the rule name or identifier that triggered this violation.
+    pub fn with_rule_name(mut self, rule_name: impl Into<String>) -> Self {
+        self.rule_name = Some(rule_name.into());
+        self
+    }
+
+    /// Attaches the target file path.
+    pub fn with_to_file(mut self, to_file: impl Into<String>) -> Self {
+        self.to_file = Some(to_file.into());
+        self
+    }
+
+    /// Attaches the imported symbol or entity name.
+    pub fn with_target_symbol(mut self, symbol: impl Into<String>) -> Self {
+        self.target_symbol = Some(symbol.into());
+        self
+    }
+
+    /// Attaches the source code span and extracts line/column coordinates.
+    pub fn with_span(mut self, span: Span) -> Self {
+        self.line = Some(span.start.line);
+        self.column = Some(span.start.column);
+        self.span = Some(span);
+        self
+    }
+
+    /// Attaches explicit 1-based line and column coordinates.
+    pub fn with_coordinates(mut self, line: usize, column: usize) -> Self {
+        self.line = Some(line);
+        self.column = Some(column);
+        self
+    }
+}
+
+impl fmt::Display for BoundaryViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let location = match (self.line, self.column) {
+            (Some(line), Some(col)) => format!("{}:{}:{}", self.from_file, line, col),
+            (Some(line), None) => format!("{}:{}", self.from_file, line),
+            (None, _) => self.from_file.clone(),
+        };
+
+        let target_info = match (&self.to_file, &self.target_symbol) {
+            (Some(file), Some(sym)) => format!(" (importing '{}' from '{}')", sym, file),
+            (Some(file), None) => format!(" (importing from '{}')", file),
+            (None, Some(sym)) => format!(" (importing '{}')", sym),
+            (None, None) => String::new(),
+        };
+
+        write!(
+            f,
+            "{}: [{}] Layer boundary violation: '{}' -> '{}'{}: {}",
+            location, self.severity, self.from_layer, self.to_layer, target_info, self.message
+        )
+    }
+}
+
+/// Top-level architectural violation diagnostic model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Violation {
+    /// Cross-layer boundary constraint violation.
+    Boundary(BoundaryViolation),
+}
+
+impl Violation {
+    /// Returns the diagnostic severity of this violation.
+    pub fn severity(&self) -> RuleSeverity {
+        match self {
+            Self::Boundary(b) => b.severity,
+        }
+    }
+
+    /// Returns the source file path where this violation originated.
+    pub fn file_path(&self) -> &str {
+        match self {
+            Self::Boundary(b) => &b.from_file,
+        }
+    }
+
+    /// Returns the 1-based source line number, if available.
+    pub fn line(&self) -> Option<usize> {
+        match self {
+            Self::Boundary(b) => b.line,
+        }
+    }
+
+    /// Returns the 1-based source column number, if available.
+    pub fn column(&self) -> Option<usize> {
+        match self {
+            Self::Boundary(b) => b.column,
+        }
+    }
+
+    /// Returns the source code span, if available.
+    pub fn span(&self) -> Option<&Span> {
+        match self {
+            Self::Boundary(b) => b.span.as_ref(),
+        }
+    }
+
+    /// Returns the human-readable diagnostic message.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Boundary(b) => &b.message,
+        }
+    }
+
+    /// Returns true if this violation has Error severity.
+    pub fn is_error(&self) -> bool {
+        self.severity() == RuleSeverity::Error
+    }
+
+    /// Returns true if this violation has Warn severity.
+    pub fn is_warn(&self) -> bool {
+        self.severity() == RuleSeverity::Warn
+    }
+
+    /// Returns true if this violation has Info severity.
+    pub fn is_info(&self) -> bool {
+        self.severity() == RuleSeverity::Info
+    }
+
+    /// Convenience accessor to inner `BoundaryViolation` if this is a boundary violation.
+    pub fn as_boundary(&self) -> Option<&BoundaryViolation> {
+        match self {
+            Self::Boundary(b) => Some(b),
+        }
+    }
+}
+
+impl From<BoundaryViolation> for Violation {
+    fn from(v: BoundaryViolation) -> Self {
+        Self::Boundary(v)
+    }
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Boundary(b) => write!(f, "{}", b),
+        }
+    }
+}
+
+/// Summary statistics of rule evaluation results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ViolationSummary {
+    /// Number of error-level violations.
+    pub errors: usize,
+    /// Number of warning-level violations.
+    pub warnings: usize,
+    /// Number of info-level violations.
+    pub infos: usize,
+    /// Total count of all violations.
+    pub total: usize,
+}
+
+impl ViolationSummary {
+    /// Computes summary statistics from a slice of violations.
+    pub fn from_violations(violations: &[Violation]) -> Self {
+        let mut summary = Self::default();
+        for v in violations {
+            match v.severity() {
+                RuleSeverity::Error => summary.errors += 1,
+                RuleSeverity::Warn => summary.warnings += 1,
+                RuleSeverity::Info => summary.infos += 1,
+                RuleSeverity::Off => {}
+            }
+        }
+        summary.total = summary.errors + summary.warnings + summary.infos;
+        summary
+    }
+
+    /// Returns true if there are zero error-level violations.
+    pub fn is_clean(&self) -> bool {
+        self.errors == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Position;
+
+    #[test]
+    fn test_boundary_violation_builder_and_display() {
+        let span = Span::new(Position::new(14, 5, 210), Position::new(14, 32, 237));
+        let violation = BoundaryViolation::new(
+            "domain",
+            "infrastructure",
+            "src/domain/order.rs",
+            RuleSeverity::Error,
+            "Domain entities must remain pure and cannot import infrastructure adapters",
+        )
+        .with_rule_name("Domain Isolation")
+        .with_to_file("src/infrastructure/db.rs")
+        .with_target_symbol("DbConnection")
+        .with_span(span);
+
+        assert_eq!(violation.rule_name.as_deref(), Some("Domain Isolation"));
+        assert_eq!(violation.from_layer, "domain");
+        assert_eq!(violation.to_layer, "infrastructure");
+        assert_eq!(violation.from_file, "src/domain/order.rs");
+        assert_eq!(
+            violation.to_file.as_deref(),
+            Some("src/infrastructure/db.rs")
+        );
+        assert_eq!(violation.target_symbol.as_deref(), Some("DbConnection"));
+        assert_eq!(violation.line, Some(14));
+        assert_eq!(violation.column, Some(5));
+        assert_eq!(violation.severity, RuleSeverity::Error);
+
+        let formatted = violation.to_string();
+        assert!(formatted.contains("src/domain/order.rs:14:5"));
+        assert!(formatted.contains("[error]"));
+        assert!(formatted.contains("'domain' -> 'infrastructure'"));
+        assert!(formatted.contains("importing 'DbConnection' from 'src/infrastructure/db.rs'"));
+    }
+
+    #[test]
+    fn test_violation_enum_and_summary() {
+        let v1: Violation = BoundaryViolation::new(
+            "application",
+            "presentation",
+            "src/app/service.rs",
+            RuleSeverity::Error,
+            "Application cannot depend on Presentation",
+        )
+        .with_coordinates(20, 1)
+        .into();
+
+        let v2: Violation = BoundaryViolation::new(
+            "infrastructure",
+            "domain",
+            "src/infra/repo.rs",
+            RuleSeverity::Warn,
+            "Direct domain dependency is warned",
+        )
+        .into();
+
+        let v3: Violation = BoundaryViolation::new(
+            "domain",
+            "domain",
+            "src/domain/entity.rs",
+            RuleSeverity::Info,
+            "Intra-layer information",
+        )
+        .into();
+
+        assert!(v1.is_error());
+        assert!(!v1.is_warn());
+        assert_eq!(v1.line(), Some(20));
+        assert_eq!(v1.column(), Some(1));
+        assert_eq!(v1.file_path(), "src/app/service.rs");
+
+        let summary = ViolationSummary::from_violations(&[v1, v2, v3]);
+        assert_eq!(summary.errors, 1);
+        assert_eq!(summary.warnings, 1);
+        assert_eq!(summary.infos, 1);
+        assert_eq!(summary.total, 3);
+        assert!(!summary.is_clean());
+    }
+}
