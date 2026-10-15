@@ -4,10 +4,12 @@
 //! supporting incremental file subgraph removal, dependency queries, path finding, and Serde serialization.
 
 pub mod builder;
+pub mod cycle;
 pub mod edge;
 pub mod node;
 
 pub use builder::CodeGraphBuilder;
+pub use cycle::{CycleBreakPoint, CycleDetector, CycleStep, DetectedCycle};
 pub use edge::{DependencyEdge, DependencyKind, EdgeKind, GraphEdge};
 pub use node::{GraphNode, GraphNodeKind};
 pub use petgraph::graph::NodeIndex;

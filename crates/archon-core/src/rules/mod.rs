@@ -15,12 +15,13 @@ pub use public_api::{
 };
 pub use suppression::{DirectiveKind, Suppression, SuppressionScope, SuppressionTable};
 pub use violation::{
-    BoundaryViolation, PublicApiViolation, SuppressionViolation, Violation, ViolationSummary,
+    BoundaryViolation, CycleViolation, PublicApiViolation, SuppressionViolation, Violation,
+    ViolationSummary,
 };
 
 use crate::config::ArchonConfig;
 use crate::error::Result;
-use crate::graph::CodeGraph;
+use crate::graph::{CodeGraph, CycleDetector};
 
 /// Central rule evaluation engine verifying architectural guardrails across a `CodeGraph`.
 #[derive(Debug, Clone)]
@@ -33,6 +34,8 @@ pub struct RuleEngine {
     evaluator: BoundaryEvaluator,
     /// Public API and facade visibility checker.
     checker: PublicApiChecker,
+    /// Circular dependency cycle detector.
+    detector: CycleDetector,
     /// Suppression table managing inline and file-level ignore pragmas.
     suppressions: SuppressionTable,
     /// Cache of violations suppressed during the most recent evaluation pass.
@@ -44,11 +47,12 @@ impl RuleEngine {
     ///
     /// Compiles all glob patterns in configured layers into a `GlobSet`,
     /// precomputes all cross-layer boundary constraints into an $O(1)$ lookup table,
-    /// initializes the public API and layer facade checker, and sets up suppression tracking.
+    /// initializes the public API and layer facade checker, sets up cycle detection, and configures suppression tracking.
     pub fn new(config: ArchonConfig) -> Result<Self> {
         let matcher = LayerMatcher::new(&config.layers)?;
         let evaluator = BoundaryEvaluator::new(&config)?;
         let checker = PublicApiChecker::new(&config)?;
+        let detector = CycleDetector::with_config(config.cycles.clone());
         let suppressions = SuppressionTable::new(config.require_ignore_reason);
         let last_suppressed = std::sync::Arc::new(std::sync::RwLock::new(Vec::new()));
         Ok(Self {
@@ -56,6 +60,7 @@ impl RuleEngine {
             matcher,
             evaluator,
             checker,
+            detector,
             suppressions,
             last_suppressed,
         })
@@ -182,6 +187,36 @@ impl RuleEngine {
                     .suppressions
                     .is_suppressed(&Violation::PublicApi(p.clone()))
             })
+            .collect()
+    }
+
+    /// Returns a shared reference to the inner `CycleDetector`.
+    pub fn cycle_detector(&self) -> &CycleDetector {
+        &self.detector
+    }
+
+    /// Runs all configured circular dependency checks and returns only unsuppressed `CycleViolation` items.
+    ///
+    /// Respects `CyclesConfig.enabled`, `CyclesConfig.max_depth`, and `CyclesConfig.ignore_type_only`.
+    pub fn check_cycles(&self, graph: &CodeGraph) -> Vec<CycleViolation> {
+        if !self.config.cycles.enabled {
+            return Vec::new();
+        }
+        let raw = self.detector.check_cycles(graph);
+        raw.into_iter()
+            .filter(|c| {
+                !self
+                    .suppressions
+                    .is_suppressed(&Violation::Cycle(c.clone()))
+            })
+            .collect()
+    }
+
+    /// Runs all configured circular dependency checks and returns them as top-level `Violation` items.
+    pub fn check_cycle_violations(&self, graph: &CodeGraph) -> Vec<Violation> {
+        self.check_cycles(graph)
+            .into_iter()
+            .map(Violation::from)
             .collect()
     }
 

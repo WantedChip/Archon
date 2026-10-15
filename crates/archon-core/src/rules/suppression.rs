@@ -145,7 +145,14 @@ impl Suppression {
         }
 
         // File path check
-        if normalize_path(violation.file_path()) != self.file {
+        let file_matches = if let Violation::Cycle(c) = violation {
+            normalize_path(violation.file_path()) == self.file
+                || c.files.iter().any(|f| normalize_path(f) == self.file)
+        } else {
+            normalize_path(violation.file_path()) == self.file
+        };
+
+        if !file_matches {
             return false;
         }
 
@@ -154,7 +161,17 @@ impl Suppression {
             SuppressionScope::File => {}
             SuppressionScope::Line(target_line) => match violation.line() {
                 Some(line) => {
-                    if line != target_line {
+                    if let Violation::Cycle(c) = violation {
+                        let step_match = c.steps.iter().any(|s| {
+                            s.from_file
+                                .as_deref()
+                                .is_some_and(|f| normalize_path(f) == self.file)
+                                && s.line == Some(target_line)
+                        });
+                        if !step_match && line != target_line {
+                            return false;
+                        }
+                    } else if line != target_line {
                         return false;
                     }
                 }
@@ -275,6 +292,22 @@ fn rule_matches_target(rule: &str, violation: &Violation) -> bool {
         }
         Violation::Suppression(_) => {
             if r.eq_ignore_ascii_case("suppression") {
+                return true;
+            }
+        }
+        Violation::Cycle(c) => {
+            if r.eq_ignore_ascii_case("cycle")
+                || r.eq_ignore_ascii_case("cycles")
+                || r.eq_ignore_ascii_case("circular")
+                || r.eq_ignore_ascii_case("circular-dependency")
+                || r.eq_ignore_ascii_case("circular_dependency")
+            {
+                return true;
+            }
+            if c.files.iter().any(|f| f.eq_ignore_ascii_case(r)) {
+                return true;
+            }
+            if c.cycle.iter().any(|node| node.eq_ignore_ascii_case(r)) {
                 return true;
             }
         }

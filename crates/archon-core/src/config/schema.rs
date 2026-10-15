@@ -240,6 +240,37 @@ impl Default for CyclesConfig {
     }
 }
 
+impl CyclesConfig {
+    /// Creates a new `CyclesConfig` with default settings.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Enables or disables circular dependency analysis.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Sets the diagnostic severity for cycle violations.
+    pub fn with_severity(mut self, severity: RuleSeverity) -> Self {
+        self.severity = severity;
+        self
+    }
+
+    /// Sets the maximum cycle traversal search depth or path length.
+    pub fn with_max_depth(mut self, max_depth: Option<usize>) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    /// Sets whether cycles formed solely by compile-time type-only imports are ignored.
+    pub fn with_ignore_type_only(mut self, ignore: bool) -> Self {
+        self.ignore_type_only = ignore;
+        self
+    }
+}
+
 /// Configuration for public API and facade visibility enforcement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PublicApiConfig {
@@ -421,6 +452,12 @@ impl ArchonConfig {
     /// Configures whether inline ignore directives require an explicit justification reason.
     pub fn with_require_ignore_reason(mut self, require: bool) -> Self {
         self.require_ignore_reason = require;
+        self
+    }
+
+    /// Sets the circular dependency configuration.
+    pub fn with_cycles(mut self, cycles: CyclesConfig) -> Self {
+        self.cycles = cycles;
         self
     }
 }

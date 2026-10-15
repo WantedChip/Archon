@@ -16,13 +16,14 @@ pub use config::{
 };
 pub use error::{ArchonError, Result};
 pub use graph::{
-    CodeGraph, CodeGraphBuilder, DependencyEdge, EdgeKind, GraphEdge, GraphNode, GraphNodeKind,
+    CodeGraph, CodeGraphBuilder, CycleBreakPoint, CycleDetector, CycleStep, DependencyEdge,
+    DetectedCycle, EdgeKind, GraphEdge, GraphNode, GraphNodeKind,
 };
 pub use rules::{
     extract_package_root, get_internal_enclosing_dir, BoundaryEvaluator, BoundaryViolation,
-    DirectiveKind, LayerFacadeInfo, LayerMatcher, PublicApiChecker, PublicApiEvaluator,
-    PublicApiViolation, RuleEngine, Suppression, SuppressionScope, SuppressionTable,
-    SuppressionViolation, Violation, ViolationSummary,
+    CycleViolation, DirectiveKind, LayerFacadeInfo, LayerMatcher, PublicApiChecker,
+    PublicApiEvaluator, PublicApiViolation, RuleEngine, Suppression, SuppressionScope,
+    SuppressionTable, SuppressionViolation, Violation, ViolationSummary,
 };
 pub use types::{
     DependencyKind, EntityKind, EntityNode, Position, Span, SymbolPath, SymbolTable, Visibility,

@@ -11,6 +11,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuleSeverity;
+use crate::graph::cycle::{CycleBreakPoint, CycleStep};
 use crate::types::Span;
 
 /// An architectural boundary violation where a dependency violates layer constraints.
@@ -328,6 +329,133 @@ impl fmt::Display for SuppressionViolation {
     }
 }
 
+/// An architectural violation indicating a circular dependency loop between files or entities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CycleViolation {
+    /// Diagnostic severity of the cycle violation (`error`, `warn`, `info`, `off`).
+    pub severity: RuleSeverity,
+    /// Path of participating node IDs in the cycle, starting and ending at the root node.
+    pub cycle: Vec<String>,
+    /// Detailed steps/edges connecting adjacent nodes along the cycle path.
+    pub steps: Vec<CycleStep>,
+    /// Unique participating files in this circular dependency loop.
+    pub files: Vec<String>,
+    /// Whether all edges in the cycle are compile-time type-only imports.
+    pub is_type_only: bool,
+    /// Suggested break point for decoupling this cycle.
+    pub break_point: Option<CycleBreakPoint>,
+    /// Formatted diagnostic message.
+    pub message: String,
+}
+
+impl CycleViolation {
+    /// Creates a new `CycleViolation`.
+    pub fn new(
+        cycle: Vec<String>,
+        steps: Vec<CycleStep>,
+        severity: RuleSeverity,
+        message: impl Into<String>,
+    ) -> Self {
+        let mut files = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for step in &steps {
+            if let Some(ref f) = step.from_file {
+                if seen.insert(f.clone()) {
+                    files.push(f.clone());
+                }
+            }
+        }
+        let is_type_only = !steps.is_empty() && steps.iter().all(|s| s.kind.is_type_only());
+        Self {
+            severity,
+            cycle,
+            steps,
+            files,
+            is_type_only,
+            break_point: None,
+            message: message.into(),
+        }
+    }
+
+    /// Attaches a suggested break point.
+    pub fn with_break_point(mut self, break_point: CycleBreakPoint) -> Self {
+        self.break_point = Some(break_point);
+        self
+    }
+
+    /// Overrides or sets participating files.
+    pub fn with_files(mut self, files: Vec<String>) -> Self {
+        self.files = files;
+        self
+    }
+
+    /// Explicitly sets whether this cycle is type-only.
+    pub fn with_is_type_only(mut self, is_type_only: bool) -> Self {
+        self.is_type_only = is_type_only;
+        self
+    }
+
+    /// Returns the primary source file for reporting (first step's from_file or first node).
+    pub fn from_file(&self) -> &str {
+        if let Some(first_step) = self.steps.first() {
+            if let Some(ref f) = first_step.from_file {
+                return f.as_str();
+            }
+        }
+        if let Some(f) = self.files.first() {
+            return f.as_str();
+        }
+        if let Some(n) = self.cycle.first() {
+            return n.as_str();
+        }
+        ""
+    }
+
+    /// Returns the primary 1-based source line number, if available.
+    pub fn line(&self) -> Option<usize> {
+        self.steps.first().and_then(|s| s.line)
+    }
+
+    /// Returns the primary 1-based source column number, if available.
+    pub fn column(&self) -> Option<usize> {
+        self.steps.first().and_then(|s| s.column)
+    }
+
+    /// Returns the primary source span, if available.
+    pub fn span(&self) -> Option<&Span> {
+        self.steps.first().and_then(|s| s.span.as_ref())
+    }
+
+    /// Returns the suggested break point, if available.
+    pub fn break_point(&self) -> Option<&CycleBreakPoint> {
+        self.break_point.as_ref()
+    }
+}
+
+impl fmt::Display for CycleViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let location = match (self.line(), self.column()) {
+            (Some(line), Some(col)) => format!("{}:{}:{}", self.from_file(), line, col),
+            (Some(line), None) => format!("{}:{}", self.from_file(), line),
+            (None, _) => self.from_file().to_string(),
+        };
+
+        let break_str = match &self.break_point {
+            Some(bp) => format!(
+                " (suggested break: {} -> {} [{}])",
+                bp.from, bp.to, bp.reason
+            ),
+            None => String::new(),
+        };
+
+        write!(
+            f,
+            "{}: [{}] {}{}",
+            location, self.severity, self.message, break_str
+        )
+    }
+}
+
 /// Top-level architectural violation diagnostic model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -338,6 +466,8 @@ pub enum Violation {
     PublicApi(PublicApiViolation),
     /// Suppression directive validation violation (e.g. missing justification).
     Suppression(SuppressionViolation),
+    /// Circular dependency loop violation.
+    Cycle(CycleViolation),
 }
 
 impl Violation {
@@ -347,6 +477,7 @@ impl Violation {
             Self::Boundary(b) => b.severity,
             Self::PublicApi(p) => p.severity,
             Self::Suppression(s) => s.severity,
+            Self::Cycle(c) => c.severity,
         }
     }
 
@@ -356,6 +487,7 @@ impl Violation {
             Self::Boundary(b) => &b.from_file,
             Self::PublicApi(p) => &p.from_file,
             Self::Suppression(s) => &s.file,
+            Self::Cycle(c) => c.from_file(),
         }
     }
 
@@ -365,6 +497,7 @@ impl Violation {
             Self::Boundary(b) => b.line,
             Self::PublicApi(p) => p.line,
             Self::Suppression(s) => Some(s.line),
+            Self::Cycle(c) => c.line(),
         }
     }
 
@@ -374,6 +507,7 @@ impl Violation {
             Self::Boundary(b) => b.column,
             Self::PublicApi(p) => p.column,
             Self::Suppression(s) => s.column,
+            Self::Cycle(c) => c.column(),
         }
     }
 
@@ -383,6 +517,7 @@ impl Violation {
             Self::Boundary(b) => b.span.as_ref(),
             Self::PublicApi(p) => p.span.as_ref(),
             Self::Suppression(s) => s.span.as_ref(),
+            Self::Cycle(c) => c.span(),
         }
     }
 
@@ -392,6 +527,7 @@ impl Violation {
             Self::Boundary(b) => &b.message,
             Self::PublicApi(p) => &p.message,
             Self::Suppression(s) => &s.message,
+            Self::Cycle(c) => &c.message,
         }
     }
 
@@ -401,6 +537,7 @@ impl Violation {
             Self::Boundary(b) => b.rule_name.as_deref(),
             Self::PublicApi(p) => p.rule_name.as_deref(),
             Self::Suppression(_) => Some("suppression"),
+            Self::Cycle(_) => Some("cycles"),
         }
     }
 
@@ -443,9 +580,22 @@ impl Violation {
         }
     }
 
+    /// Convenience accessor to inner `CycleViolation` if this is a cycle violation.
+    pub fn as_cycle(&self) -> Option<&CycleViolation> {
+        match self {
+            Self::Cycle(c) => Some(c),
+            _ => None,
+        }
+    }
+
     /// Returns true if this is a suppression directive violation.
     pub fn is_suppression(&self) -> bool {
         matches!(self, Self::Suppression(_))
+    }
+
+    /// Returns true if this is a circular dependency violation.
+    pub fn is_cycle(&self) -> bool {
+        matches!(self, Self::Cycle(_))
     }
 }
 
@@ -467,12 +617,19 @@ impl From<SuppressionViolation> for Violation {
     }
 }
 
+impl From<CycleViolation> for Violation {
+    fn from(v: CycleViolation) -> Self {
+        Self::Cycle(v)
+    }
+}
+
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Boundary(b) => write!(f, "{}", b),
             Self::PublicApi(p) => write!(f, "{}", p),
             Self::Suppression(s) => write!(f, "{}", s),
+            Self::Cycle(c) => write!(f, "{}", c),
         }
     }
 }
