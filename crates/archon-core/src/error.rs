@@ -28,6 +28,10 @@ pub enum ArchonError {
     /// Failure during baseline recording, comparison, or serialization.
     #[error("Baseline error: {0}")]
     BaselineError(String),
+
+    /// Failure during cache serialization, disk persistence, or loading.
+    #[error("Cache error: {0}")]
+    CacheError(String),
 }
 
 /// Convenience result alias for Archon operations.

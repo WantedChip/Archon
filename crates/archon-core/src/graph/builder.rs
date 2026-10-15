@@ -136,6 +136,20 @@ impl CodeGraphBuilder {
         Ok(())
     }
 
+    /// Ingests a deserialized `CachedFileEntry` directly into the `CodeGraph`.
+    pub fn ingest_cached_entry(
+        &mut self,
+        entry: &crate::cache::CachedFileEntry,
+        layer: Option<&str>,
+    ) -> Result<()> {
+        let deps: Vec<(String, DependencyKind, Option<Span>)> = entry
+            .dependencies
+            .iter()
+            .map(|(edge, target)| (target.clone(), edge.kind, edge.location))
+            .collect();
+        self.ingest_file(&entry.path, &entry.entities, &deps, layer)
+    }
+
     /// Consumes the builder and returns the constructed `CodeGraph`.
     pub fn build(self) -> CodeGraph {
         self.graph
