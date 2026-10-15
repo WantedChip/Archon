@@ -4,10 +4,15 @@
 //! threading primitives, and native C bindings to maintain 100% `wasm32-unknown-unknown`
 //! compatibility.
 
+pub mod config;
 pub mod error;
 pub mod graph;
 pub mod types;
 
+pub use config::{
+    ArchonConfig, BaselineConfig, CyclesConfig, LayerDefinition, PublicApiConfig, RuleDefinition,
+    RuleMode, RuleSeverity,
+};
 pub use error::{ArchonError, Result};
 pub use graph::{
     CodeGraph, CodeGraphBuilder, DependencyEdge, EdgeKind, GraphEdge, GraphNode, GraphNodeKind,

@@ -35,6 +35,9 @@ tree-sitter-rust = "0.23"
 tree-sitter-typescript = "0.23.2"
 wasm-bindgen = "0.2"
 toml = "0.8"
+serde_yaml = "0.9"
+schemars = "0.8"
+globset = "0.4"
 
 [workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }

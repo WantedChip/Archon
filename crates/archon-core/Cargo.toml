@@ -11,9 +11,10 @@ description = "Pure graph algorithms, AST intermediate representation, rule engi
 thiserror.workspace = true
 serde.workspace = true
 petgraph.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+serde_yaml.workspace = true
+schemars.workspace = true
+globset.workspace = true
 
 [lints]
 workspace = true
