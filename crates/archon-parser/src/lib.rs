@@ -2,11 +2,16 @@
 
 pub mod error;
 pub mod languages;
+pub mod resolver;
 
 pub use error::ParserError;
 pub use languages::{
     DiagnosticSeverity, GoParser, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
     PythonParser, RustParser, TypeScriptParser,
+};
+pub use resolver::{
+    GoResolver, PathResolver, PythonResolver, ResolvedPath, ResolvedTarget, ResolverError,
+    ResolverFactory, RustResolver, TypeScriptResolver,
 };
 
 #[cfg(test)]

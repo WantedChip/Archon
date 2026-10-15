@@ -10,7 +10,9 @@ description = "Tree-Sitter multi-language parsers and polyglot path resolution a
 [dependencies]
 archon-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 tree-sitter.workspace = true
 tree-sitter-go.workspace = true
 tree-sitter-python.workspace = true
