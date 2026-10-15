@@ -18,12 +18,14 @@ path = "src/main.rs"
 [dependencies]
 archon-core.workspace = true
 archon-parser.workspace = true
+archon-lsp.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 colored.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 globset.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

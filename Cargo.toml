@@ -19,9 +19,12 @@ license = "MIT OR Apache-2.0"
 # Internal workspace crates
 archon-core = { path = "crates/archon-core", version = "0.1.0" }
 archon-parser = { path = "crates/archon-parser", version = "0.1.0" }
+archon-lsp = { path = "crates/archon-lsp", version = "0.1.0" }
 
 # External shared dependencies
 anyhow = "1.0"
+tokio = { version = "1.38", features = ["full"] }
+tower-lsp = "0.20"
 clap = { version = "4.5", features = ["derive"] }
 petgraph = "0.8"
 serde = { version = "1.0", features = ["derive"] }

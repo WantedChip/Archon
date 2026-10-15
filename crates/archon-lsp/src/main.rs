@@ -1,8 +1,9 @@
 //! Archon Language Server Protocol (LSP) stdio daemon entry point.
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     tracing::info!("Initializing Archon LSP stdio daemon...");
-    eprintln!("Archon LSP daemon initialized (stdio mode).");
+    archon_lsp::serve_stdio().await?;
     Ok(())
 }
 
