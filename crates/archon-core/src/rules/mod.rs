@@ -224,6 +224,37 @@ impl RuleEngine {
     pub fn summary(&self, violations: &[Violation]) -> ViolationSummary {
         ViolationSummary::from_violations(violations)
     }
+
+    /// Evaluates the graph and compares all active violations against a `BaselineStore`,
+    /// returning the categorized `BaselineComparison` (baselined, net_new, and stale).
+    pub fn evaluate_with_baseline(
+        &self,
+        graph: &CodeGraph,
+        baseline: &crate::baseline::BaselineStore,
+    ) -> crate::baseline::BaselineComparison {
+        let active = self.evaluate(graph);
+        crate::baseline::compare(baseline, &active)
+    }
+
+    /// Evaluates the graph, filters active violations against a `BaselineStore`,
+    /// and returns only net-new unsuppressed violations.
+    pub fn evaluate_filtered_by_baseline(
+        &self,
+        graph: &CodeGraph,
+        baseline: &crate::baseline::BaselineStore,
+    ) -> Vec<Violation> {
+        let comparison = self.evaluate_with_baseline(graph, baseline);
+        comparison.net_new
+    }
+
+    /// Compares a slice of active violations against a `BaselineStore`.
+    pub fn compare_baseline(
+        &self,
+        violations: &[Violation],
+        baseline: &crate::baseline::BaselineStore,
+    ) -> crate::baseline::BaselineComparison {
+        crate::baseline::compare(baseline, violations)
+    }
 }
 
 #[cfg(test)]

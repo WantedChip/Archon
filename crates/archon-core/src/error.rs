@@ -24,6 +24,10 @@ pub enum ArchonError {
     /// Invalid or malformed configuration schema.
     #[error("Configuration error: {0}")]
     ConfigError(String),
+
+    /// Failure during baseline recording, comparison, or serialization.
+    #[error("Baseline error: {0}")]
+    BaselineError(String),
 }
 
 /// Convenience result alias for Archon operations.

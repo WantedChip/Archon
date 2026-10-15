@@ -4,12 +4,19 @@
 //! threading primitives, and native C bindings to maintain 100% `wasm32-unknown-unknown`
 //! compatibility.
 
+pub mod baseline;
 pub mod config;
 pub mod error;
 pub mod graph;
 pub mod rules;
 pub mod types;
 
+pub use baseline::{
+    compare, compute_fingerprint, create_baseline, fnv1a_hash, prune, BaselineComparison,
+    BaselineMetadata, BaselineStore, BaselineViolation, DEFAULT_BASELINE_PATH,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use baseline::{load_baseline, save_baseline};
 pub use config::{
     ArchonConfig, BaselineConfig, CyclesConfig, LayerDefinition, PublicApiConfig, RuleDefinition,
     RuleMode, RuleSeverity,

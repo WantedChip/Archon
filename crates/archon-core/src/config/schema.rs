@@ -363,6 +363,31 @@ impl Default for BaselineConfig {
     }
 }
 
+impl BaselineConfig {
+    /// Creates a new `BaselineConfig` with default settings.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Enables or disables baseline tracking.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Sets the path to the baseline snapshot file.
+    pub fn with_path(mut self, path: impl Into<String>) -> Self {
+        self.path = path.into();
+        self
+    }
+
+    /// Sets whether to fail on untracked violations.
+    pub fn with_fail_on_untracked(mut self, fail: bool) -> Self {
+        self.fail_on_untracked = fail;
+        self
+    }
+}
+
 fn default_root() -> String {
     ".".to_string()
 }
@@ -458,6 +483,18 @@ impl ArchonConfig {
     /// Sets the circular dependency configuration.
     pub fn with_cycles(mut self, cycles: CyclesConfig) -> Self {
         self.cycles = cycles;
+        self
+    }
+
+    /// Sets the public API and facade configuration.
+    pub fn with_public_api(mut self, public_api: PublicApiConfig) -> Self {
+        self.public_api = public_api;
+        self
+    }
+
+    /// Sets the legacy baseline configuration.
+    pub fn with_baseline(mut self, baseline: BaselineConfig) -> Self {
+        self.baseline = baseline;
         self
     }
 }
