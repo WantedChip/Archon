@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::types::entity::{EntityKind, EntityNode};
+use crate::types::entity::{EntityKind, EntityNode, Visibility};
 use crate::types::span::Span;
 
 /// Structural and semantic classification of a code graph vertex.
@@ -84,6 +84,9 @@ pub struct GraphNode {
     pub span: Option<Span>,
     /// Architectural layer tag assigned to this node (e.g. "domain", "infrastructure", "api").
     pub layer: Option<String>,
+    /// Access control visibility tier (Public, Internal, Private).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Visibility>,
     /// Arbitrary key-value metadata attached to this vertex.
     pub metadata: BTreeMap<String, String>,
 }
@@ -98,6 +101,7 @@ impl GraphNode {
             file_path: None,
             span: None,
             layer: None,
+            visibility: None,
             metadata: BTreeMap::new(),
         }
     }
@@ -117,6 +121,12 @@ impl GraphNode {
     /// Attaches an architectural layer tag to this node.
     pub fn with_layer(mut self, layer: impl Into<String>) -> Self {
         self.layer = Some(layer.into());
+        self
+    }
+
+    /// Attaches access control visibility to this node.
+    pub fn with_visibility(mut self, visibility: Visibility) -> Self {
+        self.visibility = Some(visibility);
         self
     }
 
@@ -142,6 +152,7 @@ impl GraphNode {
             file_path: Some(path_str),
             span: None,
             layer: None,
+            visibility: None,
             metadata: BTreeMap::new(),
         }
     }
@@ -156,6 +167,7 @@ impl From<&EntityNode> for GraphNode {
             file_path: None,
             span: Some(entity.span),
             layer: None,
+            visibility: Some(entity.visibility),
             metadata: entity.metadata.clone(),
         }
     }
@@ -170,6 +182,7 @@ impl From<EntityNode> for GraphNode {
             file_path: None,
             span: Some(entity.span),
             layer: None,
+            visibility: Some(entity.visibility),
             metadata: entity.metadata,
         }
     }

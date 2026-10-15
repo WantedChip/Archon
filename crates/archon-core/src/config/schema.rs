@@ -271,6 +271,37 @@ impl Default for PublicApiConfig {
     }
 }
 
+impl PublicApiConfig {
+    /// Creates a new `PublicApiConfig` with default settings.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Enables or disables public API enforcement.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Sets the diagnostic severity for violations.
+    pub fn with_severity(mut self, severity: RuleSeverity) -> Self {
+        self.severity = severity;
+        self
+    }
+
+    /// Sets public API entry points.
+    pub fn with_entry_points(mut self, entry_points: Vec<String>) -> Self {
+        self.entry_points = entry_points;
+        self
+    }
+
+    /// Enables or disables strict layer facade enforcement.
+    pub fn with_enforce_layer_facades(mut self, enforce: bool) -> Self {
+        self.enforce_layer_facades = enforce;
+        self
+    }
+}
+
 fn default_baseline_path() -> String {
     "archon.todo.json".to_string()
 }

@@ -19,7 +19,9 @@ pub use graph::{
     CodeGraph, CodeGraphBuilder, DependencyEdge, EdgeKind, GraphEdge, GraphNode, GraphNodeKind,
 };
 pub use rules::{
-    BoundaryEvaluator, BoundaryViolation, LayerMatcher, RuleEngine, Violation, ViolationSummary,
+    extract_package_root, get_internal_enclosing_dir, BoundaryEvaluator, BoundaryViolation,
+    LayerFacadeInfo, LayerMatcher, PublicApiChecker, PublicApiEvaluator, PublicApiViolation,
+    RuleEngine, Violation, ViolationSummary,
 };
 pub use types::{
     DependencyKind, EntityKind, EntityNode, Position, Span, SymbolPath, SymbolTable, Visibility,

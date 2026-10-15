@@ -4,10 +4,15 @@
 //! source files against architectural layers and enforcing boundary constraints.
 
 pub mod boundary;
+pub mod public_api;
 pub mod violation;
 
 pub use boundary::{normalize_path, BoundaryEvaluator, LayerMatcher};
-pub use violation::{BoundaryViolation, Violation, ViolationSummary};
+pub use public_api::{
+    extract_package_root, get_internal_enclosing_dir, LayerFacadeInfo, PublicApiChecker,
+    PublicApiEvaluator,
+};
+pub use violation::{BoundaryViolation, PublicApiViolation, Violation, ViolationSummary};
 
 use crate::config::ArchonConfig;
 use crate::error::Result;
@@ -22,20 +27,25 @@ pub struct RuleEngine {
     matcher: LayerMatcher,
     /// Precomputed boundary rule evaluator.
     evaluator: BoundaryEvaluator,
+    /// Public API and facade visibility checker.
+    checker: PublicApiChecker,
 }
 
 impl RuleEngine {
     /// Constructs a new `RuleEngine` from an `ArchonConfig`.
     ///
-    /// Compiles all glob patterns in configured layers into a `GlobSet` and
-    /// precomputes all cross-layer boundary constraints into an $O(1)$ lookup table.
+    /// Compiles all glob patterns in configured layers into a `GlobSet`,
+    /// precomputes all cross-layer boundary constraints into an $O(1)$ lookup table,
+    /// and initializes the public API and layer facade checker.
     pub fn new(config: ArchonConfig) -> Result<Self> {
         let matcher = LayerMatcher::new(&config.layers)?;
         let evaluator = BoundaryEvaluator::new(&config)?;
+        let checker = PublicApiChecker::new(&config)?;
         Ok(Self {
             config,
             matcher,
             evaluator,
+            checker,
         })
     }
 
@@ -54,6 +64,16 @@ impl RuleEngine {
         &self.evaluator
     }
 
+    /// Returns a shared reference to the `PublicApiChecker`.
+    pub fn checker(&self) -> &PublicApiChecker {
+        &self.checker
+    }
+
+    /// Returns a mutable reference to the `PublicApiChecker`.
+    pub fn checker_mut(&mut self) -> &mut PublicApiChecker {
+        &mut self.checker
+    }
+
     /// Assigns architectural layer tags to all nodes in the given `CodeGraph`
     /// based on configured layer glob patterns.
     pub fn assign_layers(&self, graph: &mut CodeGraph) {
@@ -62,12 +82,16 @@ impl RuleEngine {
 
     /// Runs all configured architectural rule checks on the provided `CodeGraph`.
     ///
-    /// Evaluates cross-layer boundary constraints (allow/deny rules and layer-level
-    /// allowed dependencies).
+    /// Evaluates cross-layer boundary constraints and public API facade rules if enabled.
     ///
     /// Returns a vector of detected violations.
     pub fn evaluate(&self, graph: &CodeGraph) -> Vec<Violation> {
-        self.evaluator.evaluate(graph, &self.matcher)
+        let mut violations = self.evaluator.evaluate(graph, &self.matcher);
+        if self.checker.is_enabled() {
+            let api_violations = self.checker.check_public_api(graph, &self.matcher);
+            violations.extend(api_violations.into_iter().map(Violation::from));
+        }
+        violations
     }
 
     /// Assigns layer tags in-place and evaluates the graph.
@@ -79,6 +103,11 @@ impl RuleEngine {
     /// Runs all configured boundary rule checks and returns only `BoundaryViolation` items.
     pub fn check_boundaries(&self, graph: &CodeGraph) -> Vec<BoundaryViolation> {
         self.evaluator.check_boundaries(graph, &self.matcher)
+    }
+
+    /// Runs all configured public API and facade rule checks and returns only `PublicApiViolation` items.
+    pub fn check_public_api(&self, graph: &CodeGraph) -> Vec<PublicApiViolation> {
+        self.checker.check_public_api(graph, &self.matcher)
     }
 
     /// Computes summary statistics from a slice of evaluated violations.

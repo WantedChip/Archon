@@ -2,6 +2,7 @@
 //!
 //! Defines:
 //! - [`BoundaryViolation`]: Detailed diagnostic for an illegal cross-layer dependency.
+//! - [`PublicApiViolation`]: Diagnostic for accessing private, internal, or non-facade symbols.
 //! - [`Violation`]: Top-level diagnostic enum for all architectural violations.
 //! - [`ViolationSummary`]: Aggregated counts and summary telemetry across severity levels.
 
@@ -120,12 +121,147 @@ impl fmt::Display for BoundaryViolation {
     }
 }
 
+/// An architectural violation where a dependency accesses a private, internal, or non-facade entity
+/// from across an architectural layer or package boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicApiViolation {
+    /// Name or identifier of the rule or layer that triggered this violation, if any.
+    pub rule_name: Option<String>,
+    /// Name of the source package or layer originating the dependency, if known.
+    pub from_package: Option<String>,
+    /// Name of the target package or layer being accessed, if known.
+    pub to_package: Option<String>,
+    /// Path of the source file containing the violating import or dependency.
+    pub from_file: String,
+    /// Path of the target file being imported directly, if known.
+    pub to_file: Option<String>,
+    /// Name of the imported symbol or entity, if known.
+    pub target_symbol: Option<String>,
+    /// Expected facade entry point or public API through which access should occur.
+    pub expected_facade: Option<String>,
+    /// Precise source code span of the import statement or dependency call site.
+    pub span: Option<Span>,
+    /// 1-based line number of the import statement, if available.
+    pub line: Option<usize>,
+    /// 1-based column number of the import statement, if available.
+    pub column: Option<usize>,
+    /// Diagnostic severity of the violation (`error`, `warn`, `info`, `off`).
+    pub severity: RuleSeverity,
+    /// Actionable human-readable explanation of why this dependency is forbidden.
+    pub message: String,
+}
+
+impl PublicApiViolation {
+    /// Creates a new `PublicApiViolation` with basic required attributes.
+    pub fn new(
+        from_file: impl Into<String>,
+        severity: RuleSeverity,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            rule_name: None,
+            from_package: None,
+            to_package: None,
+            from_file: from_file.into(),
+            to_file: None,
+            target_symbol: None,
+            expected_facade: None,
+            span: None,
+            line: None,
+            column: None,
+            severity,
+            message: message.into(),
+        }
+    }
+
+    /// Attaches the rule name or layer facade identifier.
+    pub fn with_rule_name(mut self, rule_name: impl Into<String>) -> Self {
+        self.rule_name = Some(rule_name.into());
+        self
+    }
+
+    /// Attaches the source package or layer name.
+    pub fn with_from_package(mut self, pkg: impl Into<String>) -> Self {
+        self.from_package = Some(pkg.into());
+        self
+    }
+
+    /// Attaches the target package or layer name.
+    pub fn with_to_package(mut self, pkg: impl Into<String>) -> Self {
+        self.to_package = Some(pkg.into());
+        self
+    }
+
+    /// Attaches the target file path.
+    pub fn with_to_file(mut self, to_file: impl Into<String>) -> Self {
+        self.to_file = Some(to_file.into());
+        self
+    }
+
+    /// Attaches the imported symbol or entity name.
+    pub fn with_target_symbol(mut self, symbol: impl Into<String>) -> Self {
+        self.target_symbol = Some(symbol.into());
+        self
+    }
+
+    /// Attaches the expected facade entry point.
+    pub fn with_expected_facade(mut self, facade: impl Into<String>) -> Self {
+        self.expected_facade = Some(facade.into());
+        self
+    }
+
+    /// Attaches the source code span and extracts line/column coordinates.
+    pub fn with_span(mut self, span: Span) -> Self {
+        self.line = Some(span.start.line);
+        self.column = Some(span.start.column);
+        self.span = Some(span);
+        self
+    }
+
+    /// Attaches explicit 1-based line and column coordinates.
+    pub fn with_coordinates(mut self, line: usize, column: usize) -> Self {
+        self.line = Some(line);
+        self.column = Some(column);
+        self
+    }
+}
+
+impl fmt::Display for PublicApiViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let location = match (self.line, self.column) {
+            (Some(line), Some(col)) => format!("{}:{}:{}", self.from_file, line, col),
+            (Some(line), None) => format!("{}:{}", self.from_file, line),
+            (None, _) => self.from_file.clone(),
+        };
+
+        let target_info = match (&self.to_file, &self.target_symbol) {
+            (Some(file), Some(sym)) => format!(" (accessing '{}' from '{}')", sym, file),
+            (Some(file), None) => format!(" (accessing '{}')", file),
+            (None, Some(sym)) => format!(" (accessing '{}')", sym),
+            (None, None) => String::new(),
+        };
+
+        let facade_info = match &self.expected_facade {
+            Some(facade) => format!(" [expected facade: '{}']", facade),
+            None => String::new(),
+        };
+
+        write!(
+            f,
+            "{}: [{}] Public API violation{}: {}{}",
+            location, self.severity, target_info, self.message, facade_info
+        )
+    }
+}
+
 /// Top-level architectural violation diagnostic model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Violation {
     /// Cross-layer boundary constraint violation.
     Boundary(BoundaryViolation),
+    /// Public API or layer facade visibility violation.
+    PublicApi(PublicApiViolation),
 }
 
 impl Violation {
@@ -133,6 +269,7 @@ impl Violation {
     pub fn severity(&self) -> RuleSeverity {
         match self {
             Self::Boundary(b) => b.severity,
+            Self::PublicApi(p) => p.severity,
         }
     }
 
@@ -140,6 +277,7 @@ impl Violation {
     pub fn file_path(&self) -> &str {
         match self {
             Self::Boundary(b) => &b.from_file,
+            Self::PublicApi(p) => &p.from_file,
         }
     }
 
@@ -147,6 +285,7 @@ impl Violation {
     pub fn line(&self) -> Option<usize> {
         match self {
             Self::Boundary(b) => b.line,
+            Self::PublicApi(p) => p.line,
         }
     }
 
@@ -154,6 +293,7 @@ impl Violation {
     pub fn column(&self) -> Option<usize> {
         match self {
             Self::Boundary(b) => b.column,
+            Self::PublicApi(p) => p.column,
         }
     }
 
@@ -161,6 +301,7 @@ impl Violation {
     pub fn span(&self) -> Option<&Span> {
         match self {
             Self::Boundary(b) => b.span.as_ref(),
+            Self::PublicApi(p) => p.span.as_ref(),
         }
     }
 
@@ -168,6 +309,7 @@ impl Violation {
     pub fn message(&self) -> &str {
         match self {
             Self::Boundary(b) => &b.message,
+            Self::PublicApi(p) => &p.message,
         }
     }
 
@@ -190,6 +332,15 @@ impl Violation {
     pub fn as_boundary(&self) -> Option<&BoundaryViolation> {
         match self {
             Self::Boundary(b) => Some(b),
+            Self::PublicApi(_) => None,
+        }
+    }
+
+    /// Convenience accessor to inner `PublicApiViolation` if this is a public API violation.
+    pub fn as_public_api(&self) -> Option<&PublicApiViolation> {
+        match self {
+            Self::Boundary(_) => None,
+            Self::PublicApi(p) => Some(p),
         }
     }
 }
@@ -200,10 +351,17 @@ impl From<BoundaryViolation> for Violation {
     }
 }
 
+impl From<PublicApiViolation> for Violation {
+    fn from(v: PublicApiViolation) -> Self {
+        Self::PublicApi(v)
+    }
+}
+
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Boundary(b) => write!(f, "{}", b),
+            Self::PublicApi(p) => write!(f, "{}", p),
         }
     }
 }
@@ -325,5 +483,51 @@ mod tests {
         assert_eq!(summary.infos, 1);
         assert_eq!(summary.total, 3);
         assert!(!summary.is_clean());
+    }
+
+    #[test]
+    fn test_public_api_violation_builder_and_display() {
+        let span = Span::new(Position::new(10, 1, 150), Position::new(10, 45, 194));
+        let violation = PublicApiViolation::new(
+            "packages/app/src/main.ts",
+            RuleSeverity::Error,
+            "Direct import into internal module is disallowed",
+        )
+        .with_from_package("app")
+        .with_to_package("core")
+        .with_to_file("packages/core/src/internal/crypto.ts")
+        .with_target_symbol("encrypt")
+        .with_expected_facade("packages/core/src/index.ts")
+        .with_span(span);
+
+        assert_eq!(violation.from_package.as_deref(), Some("app"));
+        assert_eq!(violation.to_package.as_deref(), Some("core"));
+        assert_eq!(violation.from_file, "packages/app/src/main.ts");
+        assert_eq!(
+            violation.to_file.as_deref(),
+            Some("packages/core/src/internal/crypto.ts")
+        );
+        assert_eq!(violation.target_symbol.as_deref(), Some("encrypt"));
+        assert_eq!(
+            violation.expected_facade.as_deref(),
+            Some("packages/core/src/index.ts")
+        );
+        assert_eq!(violation.line, Some(10));
+        assert_eq!(violation.column, Some(1));
+        assert_eq!(violation.severity, RuleSeverity::Error);
+
+        let formatted = violation.to_string();
+        assert!(formatted.contains("packages/app/src/main.ts:10:1"));
+        assert!(formatted.contains("[error]"));
+        assert!(formatted.contains("Public API violation"));
+        assert!(formatted.contains("packages/core/src/index.ts"));
+
+        let v: Violation = violation.into();
+        assert!(v.is_error());
+        assert_eq!(
+            v.as_public_api().unwrap().target_symbol.as_deref(),
+            Some("encrypt")
+        );
+        assert!(v.as_boundary().is_none());
     }
 }
