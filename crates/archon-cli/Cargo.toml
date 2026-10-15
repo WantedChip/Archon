@@ -7,6 +7,10 @@ authors.workspace = true
 license.workspace = true
 description = "Command-line interface and terminal telemetry for Archon"
 
+[lib]
+name = "archon_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "archon"
 path = "src/main.rs"
@@ -16,6 +20,7 @@ archon-core.workspace = true
 archon-parser.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+colored.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 globset.workspace = true
@@ -23,6 +28,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true
+jsonschema.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
 

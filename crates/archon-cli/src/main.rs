@@ -4,6 +4,7 @@ use clap::Parser;
 
 pub mod cli;
 pub mod commands;
+pub mod formatters;
 pub mod scanner;
 
 use cli::{Cli, Commands, EXIT_ERROR, EXIT_SUCCESS};
