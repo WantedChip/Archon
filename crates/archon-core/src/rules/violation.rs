@@ -254,6 +254,80 @@ impl fmt::Display for PublicApiViolation {
     }
 }
 
+/// An architectural violation indicating an invalid or non-compliant suppression directive
+/// (e.g., missing mandatory justification reason).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressionViolation {
+    /// Path of the source file containing the suppression directive.
+    pub file: String,
+    /// 1-based line number of the suppression comment.
+    pub line: usize,
+    /// 1-based column number of the suppression comment, if available.
+    pub column: Option<usize>,
+    /// The directive keyword used (e.g. "archon-ignore-line", "archon-ignore-next-line", "archon-ignore-file").
+    pub directive: String,
+    /// Precise source code span of the suppression comment.
+    pub span: Option<Span>,
+    /// Diagnostic severity of the violation (`error`, `warn`, `info`, `off`).
+    pub severity: RuleSeverity,
+    /// Actionable human-readable explanation of why this suppression directive is invalid.
+    pub message: String,
+}
+
+impl SuppressionViolation {
+    /// Creates a new `SuppressionViolation`.
+    pub fn new(
+        file: impl Into<String>,
+        line: usize,
+        directive: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            file: file.into(),
+            line,
+            column: None,
+            directive: directive.into(),
+            span: None,
+            severity: RuleSeverity::Error,
+            message: message.into(),
+        }
+    }
+
+    /// Attaches the 1-based column coordinate.
+    pub fn with_column(mut self, column: usize) -> Self {
+        self.column = Some(column);
+        self
+    }
+
+    /// Attaches the source code span and extracts line/column coordinates.
+    pub fn with_span(mut self, span: Span) -> Self {
+        self.line = span.start.line;
+        self.column = Some(span.start.column);
+        self.span = Some(span);
+        self
+    }
+
+    /// Sets the diagnostic severity.
+    pub fn with_severity(mut self, severity: RuleSeverity) -> Self {
+        self.severity = severity;
+        self
+    }
+}
+
+impl fmt::Display for SuppressionViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let location = match self.column {
+            Some(col) => format!("{}:{}:{}", self.file, self.line, col),
+            None => format!("{}:{}", self.file, self.line),
+        };
+        write!(
+            f,
+            "{}: [{}] Suppression directive violation ({}): {}",
+            location, self.severity, self.directive, self.message
+        )
+    }
+}
+
 /// Top-level architectural violation diagnostic model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -262,6 +336,8 @@ pub enum Violation {
     Boundary(BoundaryViolation),
     /// Public API or layer facade visibility violation.
     PublicApi(PublicApiViolation),
+    /// Suppression directive validation violation (e.g. missing justification).
+    Suppression(SuppressionViolation),
 }
 
 impl Violation {
@@ -270,6 +346,7 @@ impl Violation {
         match self {
             Self::Boundary(b) => b.severity,
             Self::PublicApi(p) => p.severity,
+            Self::Suppression(s) => s.severity,
         }
     }
 
@@ -278,6 +355,7 @@ impl Violation {
         match self {
             Self::Boundary(b) => &b.from_file,
             Self::PublicApi(p) => &p.from_file,
+            Self::Suppression(s) => &s.file,
         }
     }
 
@@ -286,6 +364,7 @@ impl Violation {
         match self {
             Self::Boundary(b) => b.line,
             Self::PublicApi(p) => p.line,
+            Self::Suppression(s) => Some(s.line),
         }
     }
 
@@ -294,6 +373,7 @@ impl Violation {
         match self {
             Self::Boundary(b) => b.column,
             Self::PublicApi(p) => p.column,
+            Self::Suppression(s) => s.column,
         }
     }
 
@@ -302,6 +382,7 @@ impl Violation {
         match self {
             Self::Boundary(b) => b.span.as_ref(),
             Self::PublicApi(p) => p.span.as_ref(),
+            Self::Suppression(s) => s.span.as_ref(),
         }
     }
 
@@ -310,6 +391,16 @@ impl Violation {
         match self {
             Self::Boundary(b) => &b.message,
             Self::PublicApi(p) => &p.message,
+            Self::Suppression(s) => &s.message,
+        }
+    }
+
+    /// Returns the rule name or category associated with this violation, if known.
+    pub fn rule_name(&self) -> Option<&str> {
+        match self {
+            Self::Boundary(b) => b.rule_name.as_deref(),
+            Self::PublicApi(p) => p.rule_name.as_deref(),
+            Self::Suppression(_) => Some("suppression"),
         }
     }
 
@@ -332,16 +423,29 @@ impl Violation {
     pub fn as_boundary(&self) -> Option<&BoundaryViolation> {
         match self {
             Self::Boundary(b) => Some(b),
-            Self::PublicApi(_) => None,
+            _ => None,
         }
     }
 
     /// Convenience accessor to inner `PublicApiViolation` if this is a public API violation.
     pub fn as_public_api(&self) -> Option<&PublicApiViolation> {
         match self {
-            Self::Boundary(_) => None,
             Self::PublicApi(p) => Some(p),
+            _ => None,
         }
+    }
+
+    /// Convenience accessor to inner `SuppressionViolation` if this is a suppression violation.
+    pub fn as_suppression(&self) -> Option<&SuppressionViolation> {
+        match self {
+            Self::Suppression(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Returns true if this is a suppression directive violation.
+    pub fn is_suppression(&self) -> bool {
+        matches!(self, Self::Suppression(_))
     }
 }
 
@@ -357,11 +461,18 @@ impl From<PublicApiViolation> for Violation {
     }
 }
 
+impl From<SuppressionViolation> for Violation {
+    fn from(v: SuppressionViolation) -> Self {
+        Self::Suppression(v)
+    }
+}
+
 impl fmt::Display for Violation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Boundary(b) => write!(f, "{}", b),
             Self::PublicApi(p) => write!(f, "{}", p),
+            Self::Suppression(s) => write!(f, "{}", s),
         }
     }
 }
@@ -529,5 +640,36 @@ mod tests {
             Some("encrypt")
         );
         assert!(v.as_boundary().is_none());
+    }
+
+    #[test]
+    fn test_suppression_violation_builder_and_display() {
+        let span = Span::new(Position::new(12, 1, 100), Position::new(12, 20, 119));
+        let sv = SuppressionViolation::new(
+            "src/service.ts",
+            12,
+            "archon-ignore-line",
+            "Suppression directive requires an explicit justification reason",
+        )
+        .with_column(1)
+        .with_span(span);
+
+        assert_eq!(sv.file, "src/service.ts");
+        assert_eq!(sv.line, 12);
+        assert_eq!(sv.column, Some(1));
+        assert_eq!(sv.directive, "archon-ignore-line");
+        assert_eq!(sv.severity, RuleSeverity::Error);
+        assert!(sv.to_string().contains("src/service.ts:12:1"));
+        assert!(sv.to_string().contains("[error]"));
+        assert!(sv.to_string().contains("archon-ignore-line"));
+
+        let v: Violation = sv.into();
+        assert!(v.is_error());
+        assert!(v.is_suppression());
+        assert_eq!(v.file_path(), "src/service.ts");
+        assert_eq!(v.line(), Some(12));
+        assert_eq!(v.column(), Some(1));
+        assert_eq!(v.rule_name(), Some("suppression"));
+        assert_eq!(v.as_suppression().unwrap().directive, "archon-ignore-line");
     }
 }

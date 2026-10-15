@@ -416,3 +416,11 @@ impl Default for ArchonConfig {
         }
     }
 }
+
+impl ArchonConfig {
+    /// Configures whether inline ignore directives require an explicit justification reason.
+    pub fn with_require_ignore_reason(mut self, require: bool) -> Self {
+        self.require_ignore_reason = require;
+        self
+    }
+}

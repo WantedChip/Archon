@@ -20,8 +20,9 @@ pub use graph::{
 };
 pub use rules::{
     extract_package_root, get_internal_enclosing_dir, BoundaryEvaluator, BoundaryViolation,
-    LayerFacadeInfo, LayerMatcher, PublicApiChecker, PublicApiEvaluator, PublicApiViolation,
-    RuleEngine, Violation, ViolationSummary,
+    DirectiveKind, LayerFacadeInfo, LayerMatcher, PublicApiChecker, PublicApiEvaluator,
+    PublicApiViolation, RuleEngine, Suppression, SuppressionScope, SuppressionTable,
+    SuppressionViolation, Violation, ViolationSummary,
 };
 pub use types::{
     DependencyKind, EntityKind, EntityNode, Position, Span, SymbolPath, SymbolTable, Visibility,

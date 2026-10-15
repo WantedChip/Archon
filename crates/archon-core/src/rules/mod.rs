@@ -5,6 +5,7 @@
 
 pub mod boundary;
 pub mod public_api;
+pub mod suppression;
 pub mod violation;
 
 pub use boundary::{normalize_path, BoundaryEvaluator, LayerMatcher};
@@ -12,7 +13,10 @@ pub use public_api::{
     extract_package_root, get_internal_enclosing_dir, LayerFacadeInfo, PublicApiChecker,
     PublicApiEvaluator,
 };
-pub use violation::{BoundaryViolation, PublicApiViolation, Violation, ViolationSummary};
+pub use suppression::{DirectiveKind, Suppression, SuppressionScope, SuppressionTable};
+pub use violation::{
+    BoundaryViolation, PublicApiViolation, SuppressionViolation, Violation, ViolationSummary,
+};
 
 use crate::config::ArchonConfig;
 use crate::error::Result;
@@ -29,6 +33,10 @@ pub struct RuleEngine {
     evaluator: BoundaryEvaluator,
     /// Public API and facade visibility checker.
     checker: PublicApiChecker,
+    /// Suppression table managing inline and file-level ignore pragmas.
+    suppressions: SuppressionTable,
+    /// Cache of violations suppressed during the most recent evaluation pass.
+    last_suppressed: std::sync::Arc<std::sync::RwLock<Vec<Violation>>>,
 }
 
 impl RuleEngine {
@@ -36,16 +44,20 @@ impl RuleEngine {
     ///
     /// Compiles all glob patterns in configured layers into a `GlobSet`,
     /// precomputes all cross-layer boundary constraints into an $O(1)$ lookup table,
-    /// and initializes the public API and layer facade checker.
+    /// initializes the public API and layer facade checker, and sets up suppression tracking.
     pub fn new(config: ArchonConfig) -> Result<Self> {
         let matcher = LayerMatcher::new(&config.layers)?;
         let evaluator = BoundaryEvaluator::new(&config)?;
         let checker = PublicApiChecker::new(&config)?;
+        let suppressions = SuppressionTable::new(config.require_ignore_reason);
+        let last_suppressed = std::sync::Arc::new(std::sync::RwLock::new(Vec::new()));
         Ok(Self {
             config,
             matcher,
             evaluator,
             checker,
+            suppressions,
+            last_suppressed,
         })
     }
 
@@ -74,24 +86,73 @@ impl RuleEngine {
         &mut self.checker
     }
 
+    /// Returns a shared reference to the active `SuppressionTable`.
+    pub fn suppressions(&self) -> &SuppressionTable {
+        &self.suppressions
+    }
+
+    /// Returns a mutable reference to the active `SuppressionTable`.
+    pub fn suppressions_mut(&mut self) -> &mut SuppressionTable {
+        &mut self.suppressions
+    }
+
+    /// Parses inline and file-level suppression pragmas from source code and registers them.
+    pub fn parse_file_suppressions(&mut self, file: &str, content: &str) {
+        self.suppressions.parse_file(file, content);
+    }
+
+    /// Registers an individual suppression directive in the engine.
+    pub fn register_suppression(&mut self, suppression: Suppression) {
+        self.suppressions.add_suppression(suppression);
+    }
+
+    /// Merges an existing `SuppressionTable` into the engine's active suppression table.
+    pub fn register_suppressions(&mut self, table: SuppressionTable) {
+        self.suppressions.merge(table);
+    }
+
+    /// Clears all registered suppressions and suppression violations.
+    pub fn clear_suppressions(&mut self) {
+        self.suppressions.clear();
+    }
+
+    /// Returns the list of violations that were suppressed during the last evaluation pass.
+    pub fn suppressed_violations(&self) -> Vec<Violation> {
+        self.last_suppressed
+            .read()
+            .map(|l| l.clone())
+            .unwrap_or_default()
+    }
+
     /// Assigns architectural layer tags to all nodes in the given `CodeGraph`
     /// based on configured layer glob patterns.
     pub fn assign_layers(&self, graph: &mut CodeGraph) {
         self.matcher.assign_layers(graph);
     }
 
-    /// Runs all configured architectural rule checks on the provided `CodeGraph`.
-    ///
-    /// Evaluates cross-layer boundary constraints and public API facade rules if enabled.
-    ///
-    /// Returns a vector of detected violations.
-    pub fn evaluate(&self, graph: &CodeGraph) -> Vec<Violation> {
+    /// Evaluates the graph and returns both active violations and suppressed violations.
+    pub fn evaluate_with_suppressed(&self, graph: &CodeGraph) -> (Vec<Violation>, Vec<Violation>) {
         let mut violations = self.evaluator.evaluate(graph, &self.matcher);
         if self.checker.is_enabled() {
             let api_violations = self.checker.check_public_api(graph, &self.matcher);
             violations.extend(api_violations.into_iter().map(Violation::from));
         }
-        violations
+        let (active, suppressed) = self.suppressions.partition(violations);
+        if let Ok(mut last) = self.last_suppressed.write() {
+            *last = suppressed.clone();
+        }
+        (active, suppressed)
+    }
+
+    /// Runs all configured architectural rule checks on the provided `CodeGraph`.
+    ///
+    /// Evaluates cross-layer boundary constraints and public API facade rules if enabled,
+    /// and filters out any violations suppressed by inline or file-level comment pragmas.
+    ///
+    /// Returns a vector of active (unsuppressed) detected violations and suppression diagnostics.
+    pub fn evaluate(&self, graph: &CodeGraph) -> Vec<Violation> {
+        let (active, _) = self.evaluate_with_suppressed(graph);
+        active
     }
 
     /// Assigns layer tags in-place and evaluates the graph.
@@ -100,14 +161,28 @@ impl RuleEngine {
         self.evaluate(graph)
     }
 
-    /// Runs all configured boundary rule checks and returns only `BoundaryViolation` items.
+    /// Runs all configured boundary rule checks and returns only unsuppressed `BoundaryViolation` items.
     pub fn check_boundaries(&self, graph: &CodeGraph) -> Vec<BoundaryViolation> {
-        self.evaluator.check_boundaries(graph, &self.matcher)
+        let raw = self.evaluator.check_boundaries(graph, &self.matcher);
+        raw.into_iter()
+            .filter(|b| {
+                !self
+                    .suppressions
+                    .is_suppressed(&Violation::Boundary(b.clone()))
+            })
+            .collect()
     }
 
-    /// Runs all configured public API and facade rule checks and returns only `PublicApiViolation` items.
+    /// Runs all configured public API and facade rule checks and returns only unsuppressed `PublicApiViolation` items.
     pub fn check_public_api(&self, graph: &CodeGraph) -> Vec<PublicApiViolation> {
-        self.checker.check_public_api(graph, &self.matcher)
+        let raw = self.checker.check_public_api(graph, &self.matcher);
+        raw.into_iter()
+            .filter(|p| {
+                !self
+                    .suppressions
+                    .is_suppressed(&Violation::PublicApi(p.clone()))
+            })
+            .collect()
     }
 
     /// Computes summary statistics from a slice of evaluated violations.
