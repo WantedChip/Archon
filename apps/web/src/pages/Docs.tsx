@@ -12,6 +12,7 @@ import {
   Layers,
   Terminal,
   Cpu,
+  Shield,
 } from 'lucide-react';
 import {
   DOC_ARTICLES,
@@ -57,6 +58,13 @@ export const Docs: React.FC<DocsProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  // Sync initialSlug when changed from parent
+  useEffect(() => {
+    if (initialSlug) {
+      setActiveSlug(initialSlug);
+    }
+  }, [initialSlug]);
 
   // Listen to hash changes in URL
   useEffect(() => {
@@ -116,6 +124,11 @@ export const Docs: React.FC<DocsProps> = ({
       name: 'Tooling & CI',
       icon: <Terminal className="w-3.5 h-3.5 text-[#FF6B35]" />,
       articles: DOC_ARTICLES.filter((a) => a.category === 'Tooling & CI'),
+    },
+    {
+      name: 'Compliance & Security',
+      icon: <Shield className="w-3.5 h-3.5 text-[#00E599]" />,
+      articles: DOC_ARTICLES.filter((a) => a.category === 'Compliance & Security'),
     },
   ];
 

@@ -23,8 +23,8 @@ describe('Static Documentation Hub & Presets (v0.8.4)', () => {
   });
 
   describe('Core Article Registry & Content Integrity', () => {
-    it('contains all 6 required documentation articles with valid metadata', () => {
-      expect(DOC_ARTICLES.length).toBe(6);
+    it('contains all 7 required documentation articles with valid metadata', () => {
+      expect(DOC_ARTICLES.length).toBe(7);
 
       const expectedSlugs = [
         'getting-started',
@@ -33,6 +33,7 @@ describe('Static Documentation Hub & Presets (v0.8.4)', () => {
         'cli-reference',
         'lsp-setup',
         'ci-baseline-migration',
+        'privacy',
       ];
 
       for (const slug of expectedSlugs) {
@@ -43,6 +44,24 @@ describe('Static Documentation Hub & Presets (v0.8.4)', () => {
         expect(article?.markdown.length).toBeGreaterThan(100);
         expect(article?.tags.length).toBeGreaterThan(0);
       }
+    });
+
+    it('covers privacy, zero-telemetry, and security guarantees in privacy.md', () => {
+      const privacyDoc = getDocArticle('privacy');
+      expect(privacyDoc).toBeDefined();
+      expect(privacyDoc?.category).toBe('Compliance & Security');
+      const md = privacyDoc!.markdown;
+
+      expect(md).toContain('Zero Data Exfiltration');
+      expect(md).toContain('Zero Telemetry & Analytics');
+      expect(md).toContain('Local Sandboxed Execution');
+      expect(md).toContain('Air-Gapped Operation');
+      expect(md).toContain('Content Security Policy');
+      expect(md).toContain('connect-src');
+      expect(md).toContain('GDPR');
+      expect(md).toContain('CCPA');
+      expect(md).toContain('archon check');
+      expect(md).toContain('WebAssembly');
     });
 
     it('covers 100% of CLI commands in cli-reference.md', () => {
@@ -148,6 +167,17 @@ More text
 
       expect(screen.getAllByText('Architectural Presets & Patterns').length).toBeGreaterThan(0);
       expect(screen.getByText('Interactive WASM Playground Ready')).toBeInTheDocument();
+    });
+
+    it('switches to privacy policy when clicking sidebar link', () => {
+      render(<Docs />);
+
+      const privacyLink = screen.getByTestId('nav-link-privacy');
+      fireEvent.click(privacyLink);
+
+      expect(screen.getAllByText('Privacy & Security Policy').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Core Privacy Guarantees').length).toBeGreaterThan(0);
+      expect(screen.getByText('Zero Data Exfiltration:')).toBeInTheDocument();
     });
 
     it('navigates sequentially using bottom pagination buttons', () => {

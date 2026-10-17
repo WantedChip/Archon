@@ -7,6 +7,7 @@ import { Docs } from './pages/Docs';
 
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<NavView>('landing');
+  const [docsSlug, setDocsSlug] = useState<string>('getting-started');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   // Global keyboard shortcut listener for ⌘K / Ctrl+K
@@ -37,7 +38,10 @@ export const App: React.FC = () => {
         {activeView === 'landing' && (
           <Landing
             onLaunchPlayground={() => setActiveView('playground')}
-            onOpenDocs={() => setActiveView('docs')}
+            onOpenDocs={() => {
+              setDocsSlug('getting-started');
+              setActiveView('docs');
+            }}
           />
         )}
 
@@ -48,7 +52,10 @@ export const App: React.FC = () => {
 
         {/* VIEW 3: ARCHITECTURE DOCS */}
         {activeView === 'docs' && (
-          <Docs onNavigatePlayground={() => setActiveView('playground')} />
+          <Docs
+            initialSlug={docsSlug}
+            onNavigatePlayground={() => setActiveView('playground')}
+          />
         )}
       </main>
 
@@ -69,15 +76,21 @@ export const App: React.FC = () => {
               <input
                 type="text"
                 autoFocus
-                placeholder="Type a command or jump to view (landing, playground, docs)..."
+                placeholder="Type a command or jump to view (landing, playground, docs, privacy)..."
                 className="w-full bg-transparent text-[#F1F5F9] placeholder-[#64748B] focus:outline-none text-xs"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     const target = (e.target as HTMLInputElement).value.toLowerCase();
                     if (target.includes('play')) setActiveView('playground');
-                    else if (target.includes('doc')) setActiveView('docs');
-                    else if (target.includes('land') || target.includes('over'))
+                    else if (target.includes('priv') || target.includes('sec')) {
+                      setDocsSlug('privacy');
+                      setActiveView('docs');
+                    } else if (target.includes('doc')) {
+                      setDocsSlug('getting-started');
+                      setActiveView('docs');
+                    } else if (target.includes('land') || target.includes('over')) {
                       setActiveView('landing');
+                    }
                     setCommandPaletteOpen(false);
                   }
                 }}
@@ -109,6 +122,7 @@ export const App: React.FC = () => {
               </button>
               <button
                 onClick={() => {
+                  setDocsSlug('getting-started');
                   setActiveView('docs');
                   setCommandPaletteOpen(false);
                 }}
@@ -116,6 +130,17 @@ export const App: React.FC = () => {
               >
                 <span>Browse Rule Presets & Schemas</span>
                 <span className="text-[#38BDF8]">Docs</span>
+              </button>
+              <button
+                onClick={() => {
+                  setDocsSlug('privacy');
+                  setActiveView('docs');
+                  setCommandPaletteOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-[4px] hover:bg-[#151821] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer text-left"
+              >
+                <span>Zero-Telemetry & Privacy Policy</span>
+                <span className="text-[#00E599]">Security</span>
               </button>
             </div>
           </div>
@@ -131,10 +156,23 @@ export const App: React.FC = () => {
           </div>
           <div className="flex items-center gap-4">
             <button
-              onClick={() => setActiveView('docs')}
+              onClick={() => {
+                setDocsSlug('getting-started');
+                setActiveView('docs');
+              }}
               className="text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer"
             >
               Documentation
+            </button>
+            <span>•</span>
+            <button
+              onClick={() => {
+                setDocsSlug('privacy');
+                setActiveView('docs');
+              }}
+              className="text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer"
+            >
+              Privacy & Security
             </button>
             <span>•</span>
             <span className="tabular-nums">Copyright &copy; 2026 WantedChip</span>

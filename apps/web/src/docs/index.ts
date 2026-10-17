@@ -5,8 +5,9 @@ import cliReferenceMd from './cli-reference.md?raw';
 import lspSetupMd from './lsp-setup.md?raw';
 import ciBaselineMigrationMd from './ci-baseline-migration.md?raw';
 import installationMd from './installation.md?raw';
+import privacyMd from './privacy.md?raw';
 
-export { installationMd };
+export { installationMd, privacyMd };
 
 export interface TocItem {
   id: string;
@@ -17,7 +18,7 @@ export interface TocItem {
 export interface DocArticle {
   slug: string;
   title: string;
-  category: 'Getting Started' | 'Core Concepts' | 'Tooling & CI';
+  category: 'Getting Started' | 'Core Concepts' | 'Tooling & CI' | 'Compliance & Security';
   description: string;
   readTime: string;
   markdown: string;
@@ -110,6 +111,15 @@ export const DOC_ARTICLES: DocArticle[] = [
     readTime: '5 min read',
     markdown: ciBaselineMigrationMd,
     tags: ['ci', 'github actions', 'baseline', 'sarif', 'brownfield', 'todo', 'migration', 'ratchet'],
+  },
+  {
+    slug: 'privacy',
+    title: 'Privacy & Security Policy',
+    category: 'Compliance & Security',
+    description: 'Zero data exfiltration, local-first AST parsing, absence of tracking cookies or telemetries, and edge hosting security.',
+    readTime: '4 min read',
+    markdown: privacyMd,
+    tags: ['privacy', 'security', 'zero telemetry', 'exfiltration', 'gdpr', 'ccpa', 'air-gapped', 'audit', 'csp'],
   },
 ];
 
