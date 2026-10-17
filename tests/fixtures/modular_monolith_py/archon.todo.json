@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "metadata": {
+    "total_violations": 1,
+    "tool_version": "0.1.0"
+  },
+  "violations": [
+    {
+      "rule": "shared-kernel-isolation",
+      "source_file": "packages/shared/shared/kernel.py",
+      "target_file": "packages/orders/orders/__init__.py",
+      "symbol": "__init__",
+      "line": 2,
+      "column": 1,
+      "fingerprint": "b2b01579f259ccc6",
+      "message": "Shared kernel cannot depend on application domains"
+    }
+  ]
+}

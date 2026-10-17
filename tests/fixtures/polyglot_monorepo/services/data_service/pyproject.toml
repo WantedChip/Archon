@@ -1,0 +1,5 @@
+[project]
+name = "data-service"
+version = "0.1.0"
+description = "Python data processing service"
+dependencies = []

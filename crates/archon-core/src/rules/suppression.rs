@@ -319,7 +319,11 @@ fn rule_matches_target(rule: &str, violation: &Violation) -> bool {
 /// Helper parsing comma-separated rule lists.
 fn parse_rule_list(s: &str) -> Vec<String> {
     s.split(',')
-        .map(|r| r.trim())
+        .map(|r| {
+            r.trim()
+                .trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')')
+                .trim()
+        })
         .filter(|r| !r.is_empty() && *r != "*" && !r.eq_ignore_ascii_case("all"))
         .map(|r| r.to_string())
         .collect()

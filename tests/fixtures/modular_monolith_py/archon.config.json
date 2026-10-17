@@ -1,0 +1,54 @@
+{
+  "$schema": "https://raw.githubusercontent.com/WantedChip/Archon/main/crates/archon-core/schema/archon.schema.json",
+  "version": "1",
+  "root": ".",
+  "layers": [
+    {
+      "name": "shared",
+      "patterns": ["packages/shared/**"],
+      "description": "Shared kernel domain types"
+    },
+    {
+      "name": "orders",
+      "patterns": ["packages/orders/**"],
+      "description": "Order management service"
+    },
+    {
+      "name": "billing",
+      "patterns": ["packages/billing/**"],
+      "description": "Billing and invoicing domain"
+    }
+  ],
+  "rules": [
+    {
+      "name": "shared-kernel-isolation",
+      "from": "shared",
+      "deny": ["orders", "billing"],
+      "severity": "error",
+      "message": "Shared kernel cannot depend on application domains"
+    },
+    {
+      "name": "orders-isolation",
+      "from": "orders",
+      "allow": ["shared"],
+      "severity": "error",
+      "message": "Orders domain may only depend on the shared kernel"
+    },
+    {
+      "name": "billing-dependencies",
+      "from": "billing",
+      "allow": ["shared", "orders"],
+      "severity": "error",
+      "message": "Billing domain may depend on shared and orders"
+    }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error"
+  },
+  "baseline": {
+    "enabled": true,
+    "path": "archon.todo.json",
+    "fail_on_untracked": true
+  }
+}

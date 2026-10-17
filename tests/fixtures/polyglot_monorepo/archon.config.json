@@ -1,0 +1,102 @@
+{
+  "$schema": "https://raw.githubusercontent.com/WantedChip/Archon/main/crates/archon-core/schema/archon.schema.json",
+  "version": "1",
+  "root": ".",
+  "layers": [
+    {
+      "name": "frontend_ui",
+      "patterns": ["frontend/src/components/**"],
+      "description": "User interface components"
+    },
+    {
+      "name": "frontend_services",
+      "patterns": ["frontend/src/services/**"],
+      "description": "HTTP and data services for frontend"
+    },
+    {
+      "name": "frontend_utils",
+      "patterns": ["frontend/src/utils/**"],
+      "description": "Helper utilities"
+    },
+    {
+      "name": "data_core",
+      "patterns": ["services/data_service/data_service/core.py"],
+      "description": "Core entity models and persistence"
+    },
+    {
+      "name": "data_pipeline",
+      "patterns": ["services/data_service/data_service/pipeline.py"],
+      "description": "Data processing and ETL pipelines"
+    },
+    {
+      "name": "data_db",
+      "patterns": ["services/data_service/data_service/internal_db.py"],
+      "description": "Direct database connection layer"
+    },
+    {
+      "name": "gateway_handlers",
+      "patterns": ["services/gateway/handlers/**", "services/gateway/handlers"],
+      "description": "HTTP route handlers"
+    },
+    {
+      "name": "gateway_auth",
+      "patterns": ["services/gateway/auth/**", "services/gateway/auth"],
+      "description": "Authentication and JWT tokens"
+    },
+    {
+      "name": "worker_core",
+      "patterns": ["crates/worker/src/core.rs"],
+      "description": "Core background worker logic"
+    },
+    {
+      "name": "worker_engine",
+      "patterns": ["crates/worker/src/engine.rs"],
+      "description": "Execution engine"
+    }
+  ],
+  "rules": [
+    {
+      "name": "frontend-ui-boundary",
+      "from": "frontend_ui",
+      "allow": ["frontend_services"],
+      "severity": "error",
+      "message": "Frontend UI components may only import frontend services"
+    },
+    {
+      "name": "data-core-isolation",
+      "from": "data_core",
+      "deny": ["data_pipeline"],
+      "severity": "error",
+      "message": "Data core layer must not depend on higher-level pipeline"
+    },
+    {
+      "name": "data-isolation",
+      "from": "data_pipeline",
+      "deny": ["data_db"],
+      "severity": "error",
+      "message": "Data pipeline must not directly access internal db"
+    },
+    {
+      "name": "gateway-internal-isolation",
+      "from": "gateway_auth",
+      "deny": ["gateway_handlers"],
+      "severity": "error",
+      "message": "Gateway auth cannot depend on HTTP handlers"
+    },
+    {
+      "name": "worker-core-isolation",
+      "from": "worker_core",
+      "deny": ["worker_engine"],
+      "severity": "error",
+      "message": "Worker core cannot depend on worker engine"
+    }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error"
+  },
+  "public_api": {
+    "enabled": false,
+    "severity": "error"
+  }
+}

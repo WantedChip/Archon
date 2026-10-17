@@ -225,7 +225,11 @@ pub enum BaselineCommands {
         path: PathBuf,
 
         /// Path to baseline snapshot file to prune.
-        #[arg(long = "path", default_value = "archon.todo.json")]
+        #[arg(
+            long = "path",
+            alias = "baseline-path",
+            default_value = "archon.todo.json"
+        )]
         baseline_path: PathBuf,
 
         /// Explicit path to Archon configuration file.

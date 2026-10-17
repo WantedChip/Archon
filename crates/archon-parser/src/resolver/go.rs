@@ -74,16 +74,61 @@ impl GoResolver {
             }
         }
 
-        // 2. Scan immediate subdirectories for multi-module workspaces
-        if let Ok(entries) = fs::read_dir(&self.workspace_root) {
-            for entry in entries.flatten() {
-                let sub_dir = entry.path();
-                if sub_dir.is_dir() {
-                    let sub_mod = sub_dir.join("go.mod");
-                    if sub_mod.is_file() && sub_mod != root_mod {
-                        if let Ok(info) = parse_go_mod(&sub_mod) {
-                            self.modules.push(info);
+        // 2. Check go.work
+        let go_work = self.workspace_root.join("go.work");
+        if go_work.is_file() {
+            if let Ok(content) = fs::read_to_string(&go_work) {
+                for line in content.lines() {
+                    let trimmed = line.trim();
+                    let dir_candidate = trimmed
+                        .trim_start_matches("use")
+                        .trim()
+                        .trim_matches('(')
+                        .trim_matches(')')
+                        .trim();
+                    if !dir_candidate.is_empty() && !dir_candidate.starts_with("//") {
+                        let mod_path = self.workspace_root.join(dir_candidate).join("go.mod");
+                        if mod_path.is_file() {
+                            if let Ok(info) = parse_go_mod(&mod_path) {
+                                if !self.modules.iter().any(|m| m.dir == info.dir) {
+                                    self.modules.push(info);
+                                }
+                            }
                         }
+                    }
+                }
+            }
+        }
+
+        // 3. Scan subdirectories up to depth 3 for multi-module monorepos
+        let mut dirs_to_visit = vec![(self.workspace_root.clone(), 0usize)];
+        while let Some((dir, depth)) = dirs_to_visit.pop() {
+            if depth >= 3 {
+                continue;
+            }
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let sub_dir = entry.path();
+                    if sub_dir.is_dir() {
+                        let name = entry.file_name();
+                        let name_str = name.to_string_lossy();
+                        if name_str.starts_with('.')
+                            || matches!(
+                                name_str.as_ref(),
+                                "node_modules" | "vendor" | "target" | "dist" | ".archon"
+                            )
+                        {
+                            continue;
+                        }
+                        let sub_mod = sub_dir.join("go.mod");
+                        if sub_mod.is_file() && sub_mod != root_mod {
+                            if let Ok(info) = parse_go_mod(&sub_mod) {
+                                if !self.modules.iter().any(|m| m.dir == info.dir) {
+                                    self.modules.push(info);
+                                }
+                            }
+                        }
+                        dirs_to_visit.push((sub_dir, depth + 1));
                     }
                 }
             }

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/WantedChip/Archon/main/crates/archon-core/schema/archon.schema.json",
+  "version": "1",
+  "root": ".",
+  "layers": [
+    {
+      "name": "common",
+      "patterns": ["pkg/common/**"],
+      "description": "Shared common utility libraries"
+    },
+    {
+      "name": "auth",
+      "patterns": ["services/auth/**"],
+      "description": "Authentication microservice"
+    },
+    {
+      "name": "billing",
+      "patterns": ["services/billing/**"],
+      "description": "Billing microservice"
+    },
+    {
+      "name": "billing_internal",
+      "patterns": ["services/billing/internal/**"],
+      "description": "Private billing internals"
+    }
+  ],
+  "rules": [
+    {
+      "name": "common-isolation",
+      "from": "common",
+      "allow": [],
+      "severity": "error",
+      "message": "Common library cannot depend on microservices"
+    },
+    {
+      "name": "auth-service-boundaries",
+      "from": "auth",
+      "allow": ["common", "billing"],
+      "deny": ["billing_internal"],
+      "severity": "error",
+      "message": "Auth microservice cannot access billing internal packages"
+    },
+    {
+      "name": "billing-service-boundaries",
+      "from": "billing",
+      "allow": ["common"],
+      "severity": "error",
+      "message": "Billing microservice may only depend on common libraries"
+    }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error"
+  },
+  "public_api": {
+    "enabled": true,
+    "severity": "error"
+  }
+}

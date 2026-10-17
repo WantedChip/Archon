@@ -1,0 +1,71 @@
+{
+  "$schema": "https://raw.githubusercontent.com/WantedChip/Archon/main/crates/archon-core/schema/archon.schema.json",
+  "version": "1",
+  "root": ".",
+  "layers": [
+    {
+      "name": "domain",
+      "patterns": ["src/domain/**"],
+      "facade": "src/domain/index.ts",
+      "description": "Enterprise business rules and pure entities"
+    },
+    {
+      "name": "application",
+      "patterns": ["src/application/**"],
+      "facade": "src/application/index.ts",
+      "description": "Application business rules, use cases, and ports"
+    },
+    {
+      "name": "infrastructure",
+      "patterns": ["src/infrastructure/**"],
+      "facade": "src/infrastructure/index.ts",
+      "description": "External interfaces, databases, and third-party gateways"
+    },
+    {
+      "name": "presentation",
+      "patterns": ["src/presentation/**"],
+      "facade": "src/presentation/index.ts",
+      "description": "Controllers, presenters, and web UI"
+    }
+  ],
+  "rules": [
+    {
+      "name": "domain-boundary",
+      "from": "domain",
+      "allow": [],
+      "severity": "error",
+      "message": "Domain layer must have zero dependencies on outer layers"
+    },
+    {
+      "name": "application-boundary",
+      "from": "application",
+      "allow": ["domain"],
+      "severity": "error",
+      "message": "Application layer may only depend on the Domain layer"
+    },
+    {
+      "name": "infrastructure-boundary",
+      "from": "infrastructure",
+      "allow": ["domain", "application"],
+      "severity": "error",
+      "message": "Infrastructure layer may depend on Domain and Application layers"
+    },
+    {
+      "name": "presentation-boundary",
+      "from": "presentation",
+      "allow": ["domain", "application"],
+      "deny": ["infrastructure"],
+      "severity": "error",
+      "message": "Presentation layer may not depend directly on Infrastructure"
+    }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error"
+  },
+  "public_api": {
+    "enabled": true,
+    "severity": "error",
+    "enforce_layer_facades": true
+  }
+}

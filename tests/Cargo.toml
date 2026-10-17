@@ -1,0 +1,31 @@
+[package]
+name = "archon-e2e-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "End-to-end integration test suite for Archon"
+publish = false
+
+[dependencies]
+archon-core = { workspace = true }
+archon-parser = { workspace = true }
+archon-cli = { workspace = true }
+assert_cmd = { workspace = true }
+predicates = { workspace = true }
+tempfile = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+anyhow = { workspace = true }
+
+[[test]]
+name = "e2e_polyglot_test"
+path = "e2e_polyglot_test.rs"
+
+[[test]]
+name = "e2e_baseline_test"
+path = "e2e_baseline_test.rs"
+
+[lints]
+workspace = true

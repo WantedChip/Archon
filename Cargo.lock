@@ -142,6 +142,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "archon-e2e-tests"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "archon-cli",
+ "archon-core",
+ "archon-parser",
+ "assert_cmd",
+ "predicates",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "archon-lsp"
 version = "0.1.0"
 dependencies = [

@@ -81,7 +81,17 @@ impl LayerMatcher {
     pub fn resolve_layer_id(&self, file_path: &str) -> Option<usize> {
         let normalized = normalize_path(file_path);
         let matches = self.glob_set.matches(&normalized);
-        matches.first().map(|&idx| self.pattern_to_layer_id[idx])
+        if let Some(&idx) = matches.first() {
+            return Some(self.pattern_to_layer_id[idx]);
+        }
+        if !normalized.ends_with('/') {
+            let with_slash = format!("{}/", normalized);
+            let matches_slash = self.glob_set.matches(&with_slash);
+            if let Some(&idx) = matches_slash.first() {
+                return Some(self.pattern_to_layer_id[idx]);
+            }
+        }
+        None
     }
 
     /// Resolves the architectural layer name for the given file path.
@@ -102,14 +112,14 @@ impl LayerMatcher {
             }
         }
 
-        if node.kind == GraphNodeKind::File {
-            if let Some(id) = self.resolve_layer_id(&node.name) {
-                return Some(id);
-            }
-            if let Some(id) = self.resolve_layer_id(&node.id) {
-                return Some(id);
-            }
-        } else if let Some(pos) = node.id.find("::") {
+        if let Some(id) = self.resolve_layer_id(&node.name) {
+            return Some(id);
+        }
+        if let Some(id) = self.resolve_layer_id(&node.id) {
+            return Some(id);
+        }
+
+        if let Some(pos) = node.id.find("::") {
             let prefix = &node.id[..pos];
             if let Some(id) = self.resolve_layer_id(prefix) {
                 return Some(id);
@@ -155,16 +165,16 @@ impl LayerMatcher {
                     }
                 }
 
-                if node.kind == GraphNodeKind::File {
-                    if let Some(layer) = self.resolve_layer(&node.name) {
-                        node.layer = Some(layer.to_string());
-                        continue;
-                    }
-                    if let Some(layer) = self.resolve_layer(&node.id) {
-                        node.layer = Some(layer.to_string());
-                        continue;
-                    }
-                } else if let Some(pos) = node.id.find("::") {
+                if let Some(layer) = self.resolve_layer(&node.name) {
+                    node.layer = Some(layer.to_string());
+                    continue;
+                }
+                if let Some(layer) = self.resolve_layer(&node.id) {
+                    node.layer = Some(layer.to_string());
+                    continue;
+                }
+
+                if let Some(pos) = node.id.find("::") {
                     let prefix = &node.id[..pos];
                     if let Some(layer) = self.resolve_layer(prefix) {
                         node.layer = Some(layer.to_string());
@@ -253,7 +263,8 @@ impl BoundaryEvaluator {
 
                     // Allow check (only applies if target is not self or if rule has explicit allow)
                     let has_allow_list = !rule.allow.is_empty()
-                        || (rule.to.is_some() && rule.mode == Some(RuleMode::Allow));
+                        || (rule.to.is_some() && rule.mode == Some(RuleMode::Allow))
+                        || (rule.deny.is_empty() && rule.to.is_none() && rule.mode.is_none());
 
                     if has_allow_list && !is_self {
                         let is_allowed = rule.allow.iter().any(|a| a == to || a == "*")
