@@ -1,0 +1,41 @@
+[package]
+name = "archon-benches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Criterion benchmark suite for Archon"
+publish = false
+
+[lib]
+name = "archon_benches"
+path = "src/lib.rs"
+
+[dependencies]
+archon-core = { workspace = true }
+archon-parser = { workspace = true }
+archon-cli = { workspace = true }
+generator = { workspace = true }
+petgraph = { workspace = true }
+tempfile = { workspace = true }
+criterion = { workspace = true }
+anyhow = { workspace = true }
+
+[[bench]]
+name = "parser_bench"
+path = "parser_bench.rs"
+harness = false
+
+[[bench]]
+name = "graph_bench"
+path = "graph_bench.rs"
+harness = false
+
+[[bench]]
+name = "monorepo_100k_bench"
+path = "monorepo_100k_bench.rs"
+harness = false
+
+[lints]
+workspace = true

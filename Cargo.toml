@@ -6,6 +6,7 @@ members = [
     "crates/archon-cli",
     "crates/archon-lsp",
     "crates/archon-wasm",
+    "benches",
     "benches/generator",
 ]
 
@@ -21,6 +22,9 @@ license = "MIT OR Apache-2.0"
 archon-core = { path = "crates/archon-core", version = "0.1.0" }
 archon-parser = { path = "crates/archon-parser", version = "0.1.0" }
 archon-lsp = { path = "crates/archon-lsp", version = "0.1.0" }
+archon-cli = { path = "crates/archon-cli", version = "0.1.0" }
+generator = { path = "benches/generator", version = "0.1.0" }
+criterion = { version = "0.5", features = ["html_reports"] }
 
 # External shared dependencies
 anyhow = "1.0"
