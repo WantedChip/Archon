@@ -4,6 +4,9 @@ import architecturalPresetsMd from './architectural-presets.md?raw';
 import cliReferenceMd from './cli-reference.md?raw';
 import lspSetupMd from './lsp-setup.md?raw';
 import ciBaselineMigrationMd from './ci-baseline-migration.md?raw';
+import installationMd from './installation.md?raw';
+
+export { installationMd };
 
 export interface TocItem {
   id: string;

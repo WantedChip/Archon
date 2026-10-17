@@ -17,6 +17,7 @@ predicates = { workspace = true }
 tempfile = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
+serde_yaml = { workspace = true }
 anyhow = { workspace = true }
 toml = { workspace = true }
 
@@ -32,5 +33,10 @@ path = "e2e_baseline_test.rs"
 name = "supply_chain_audit_test"
 path = "supply_chain_audit_test.rs"
 
+[[test]]
+name = "release_pipeline_test"
+path = "release_pipeline_test.rs"
+
 [lints]
 workspace = true
+

@@ -20,32 +20,56 @@ Archon solves these challenges with:
 
 ## Installation
 
-Choose your preferred package manager or binary download:
+Choose your preferred installation method:
 
-### Cargo (Rust Toolchain)
+### 1. One-Line Install Script
+- **macOS & Linux (Shell):**
+  ```bash
+  curl -fsSL https://archon.dev/install.sh | sh
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://archon.dev/install.ps1 | iex
+  ```
+
+### 2. Package Managers
+- **Homebrew (macOS & Linux):**
+  ```bash
+  brew tap wantedchip/tap
+  brew install archon
+  ```
+- **Cargo (Rust Toolchain):**
+  ```bash
+  cargo install archon-cli --locked
+  ```
+- **NPM (Node.js Ecosystem):**
+  ```bash
+  npm install -g @wantedchip/archon
+  ```
+
+### 3. Direct Pre-Compiled Binary Download & SHA256 Verification
+Download standalone pre-compiled release archives directly from [GitHub Releases](https://github.com/WantedChip/archon/releases) for:
+- Linux: `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl` (`.tar.gz`)
+- macOS: `x86_64-apple-darwin` (Intel), `aarch64-apple-darwin` (Apple Silicon) (`.tar.gz`)
+- Windows: `x86_64-pc-windows-msvc` (`.zip`)
+
+Verify SHA256 integrity using the published `SHA256SUMS.txt`:
 ```bash
-cargo install archon-cli --locked
-```
+# Linux
+sha256sum --check --ignore-missing SHA256SUMS.txt
 
-### Homebrew (macOS & Linux)
-```bash
-brew tap wantedchip/tap
-brew install archon
-```
+# macOS
+shasum -a 256 -c SHA256SUMS.txt
 
-### NPM (Node.js Global Binary)
-```bash
-npm install -g @wantedchip/archon
+# Windows PowerShell
+Get-FileHash archon-*.zip -Algorithm SHA256
 ```
-
-### Pre-Built Binary Direct Download
-Download verified standalone binaries from the [GitHub Releases](https://github.com/WantedChip/archon/releases) page for Linux (`x86_64`, `aarch64`), macOS (`Apple Silicon`, `Intel`), and Windows (`x86_64`).
 
 Verify your installation:
 ```bash
 archon --version
-# archon 0.8.4 (sentinel-precision x86_64-pc-windows-msvc)
 ```
+
 
 ---
 
