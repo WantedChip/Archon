@@ -6,6 +6,7 @@ members = [
     "crates/archon-cli",
     "crates/archon-lsp",
     "crates/archon-wasm",
+    "benches/generator",
 ]
 
 [workspace.package]
