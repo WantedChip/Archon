@@ -29,6 +29,8 @@ pub struct CheckOptions {
     pub baseline: Option<PathBuf>,
     /// Treat warnings as errors.
     pub strict: bool,
+    /// Output GitHub workflow command annotations.
+    pub github_annotations: bool,
     /// Scan only git staged files.
     pub staged: bool,
     /// Scan files changed since git ref.
@@ -113,6 +115,7 @@ pub fn run(options: CheckOptions) -> Result<i32> {
                 config: &config,
                 root: root.clone(),
                 strict: options.strict,
+                impact: None,
             };
 
             let formatter = create_formatter(options.format);
@@ -153,6 +156,7 @@ pub fn run(options: CheckOptions) -> Result<i32> {
                 config: &config,
                 root: root.clone(),
                 strict: options.strict,
+                impact: None,
             };
 
             let formatter = create_formatter(options.format);
@@ -261,6 +265,7 @@ pub fn run(options: CheckOptions) -> Result<i32> {
         config: &config,
         root: root.clone(),
         strict: options.strict,
+        impact: None,
     };
 
     let formatter = create_formatter(options.format);
@@ -268,6 +273,15 @@ pub fn run(options: CheckOptions) -> Result<i32> {
     print!("{output}");
     if !output.ends_with('\n') {
         println!();
+    }
+
+    if options.github_annotations {
+        for violation in &active_violations {
+            let annotation = crate::formatters::format_workflow_annotation(violation, Some(&root));
+            if !annotation.is_empty() {
+                println!("{annotation}");
+            }
+        }
     }
 
     if has_failures {

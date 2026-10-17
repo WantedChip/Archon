@@ -1,0 +1,82 @@
+name: Archon Architecture CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  archon:
+    name: Architecture Boundary & Cycle Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Full git history required for branch diff inspection
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build Archon CLI
+        run: cargo build --release -p archon-cli
+
+      - name: Run Archon Architecture Check (PR Diff)
+        if: github.event_name == 'pull_request'
+        run: |
+          ./target/release/archon check \
+            --diff "origin/${{ github.base_ref }}" \
+            --github-annotations \
+            --format github-pr > archon-comment.md
+
+      - name: Run Archon Architecture Check (Full Scan on Main)
+        if: github.event_name == 'push'
+        run: |
+          ./target/release/archon check \
+            --github-annotations \
+            --format text
+
+      - name: Generate SARIF Security Report
+        if: always()
+        run: |
+          ./target/release/archon check --format sarif > results.sarif || true
+
+      - name: Upload SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: results.sarif
+          category: archon-architecture
+
+      - name: Post or Update PR Sticky Comment
+        if: github.event_name == 'pull_request' && always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -f archon-comment.md ] && [ -n "$PR_NUMBER" ]; then
+            gh pr comment "$PR_NUMBER" --body-file archon-comment.md --edit-last || gh pr comment "$PR_NUMBER" --body-file archon-comment.md || true
+          fi

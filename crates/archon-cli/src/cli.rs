@@ -20,6 +20,9 @@ pub enum CheckFormat {
     Json,
     /// Static Analysis Results Interchange Format (SARIF 2.1.0 JSON).
     Sarif,
+    /// GitHub Pull Request markdown comment format.
+    #[value(name = "github-pr", alias = "pr", alias = "github_pr")]
+    GithubPr,
 }
 
 /// Formats for blast-radius reachability analysis in `impact`.
@@ -95,6 +98,10 @@ pub enum Commands {
         /// Treat warnings as errors, failing on any warning.
         #[arg(long)]
         strict: bool,
+
+        /// Output GitHub workflow command annotations (::error, ::warning).
+        #[arg(long = "github-annotations")]
+        github_annotations: bool,
 
         /// Scan only git staged files.
         #[arg(long, conflicts_with = "diff")]

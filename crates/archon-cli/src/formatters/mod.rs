@@ -6,10 +6,16 @@
 //! - [`SarifFormatter`]: OASIS SARIF v2.1.0 schema generator for GitHub Code Scanning integration.
 //! - [`JsonFormatter`]: Structured machine-readable JSON array of diagnostics, violations, and summary metrics.
 
+pub mod github_pr;
 pub mod json;
 pub mod sarif;
 pub mod terminal;
 
+pub use github_pr::{
+    escape_workflow_message, format_workflow_annotation, format_workflow_annotations,
+    normalize_file_path, remediation_guidance, render_impact_mermaid, render_violations_mermaid,
+    GithubPrFormatter,
+};
 pub use json::JsonFormatter;
 pub use sarif::SarifFormatter;
 pub use terminal::{ColorMode, TerminalFormatter};
@@ -46,6 +52,8 @@ pub struct ReportContext<'a> {
     pub root: PathBuf,
     /// Whether strict mode is enabled (treating warnings as failures).
     pub strict: bool,
+    /// Optional downstream blast-radius reachability telemetry.
+    pub impact: Option<&'a archon_core::types::ImpactReport>,
 }
 
 /// Common trait for all Archon diagnostic and telemetry report formatters.
@@ -71,5 +79,6 @@ pub fn create_formatter(format: CheckFormat) -> Box<dyn ReportFormatter> {
         CheckFormat::Text => Box::new(TerminalFormatter::new()),
         CheckFormat::Json => Box::new(JsonFormatter::new()),
         CheckFormat::Sarif => Box::new(SarifFormatter::new()),
+        CheckFormat::GithubPr => Box::new(GithubPrFormatter::new()),
     }
 }

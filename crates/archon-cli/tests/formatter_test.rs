@@ -96,6 +96,7 @@ fn create_violation_context<'a>(
         config,
         root: ws.root.clone(),
         strict: false,
+        impact: None,
     }
 }
 

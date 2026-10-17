@@ -93,6 +93,7 @@ fn bench_monorepo_100k(c: &mut Criterion) {
         config: &config,
         root: root.clone(),
         strict: false,
+        impact: None,
     };
     let formatter = create_formatter(CheckFormat::Sarif);
 
@@ -126,6 +127,7 @@ fn bench_monorepo_100k(c: &mut Criterion) {
                 config: &config,
                 root: root.clone(),
                 strict: false,
+                impact: None,
             };
             let output = formatter
                 .format_report(&e2e_context)

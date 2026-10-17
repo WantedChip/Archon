@@ -1,0 +1,154 @@
+name: 'Archon Architectural Linter'
+description: 'Blazing-fast polyglot architectural linter and dependency graph engine for pull requests and CI'
+author: 'WantedChip'
+
+branding:
+  icon: 'shield'
+  color: 'orange'
+
+inputs:
+  version:
+    description: 'Version of Archon to install or use (e.g. "latest")'
+    required: false
+    default: 'latest'
+  config_path:
+    description: 'Explicit path to Archon configuration file (archon.config.json)'
+    required: false
+  baseline_path:
+    description: 'Path to baseline snapshot file (e.g. archon.todo.json)'
+    required: false
+  format:
+    description: 'Output format (text, json, sarif, github-pr)'
+    required: false
+    default: 'github-pr'
+  strict:
+    description: 'Treat warnings as errors, failing on any warning (true/false)'
+    required: false
+    default: 'false'
+  github_token:
+    description: 'GitHub token for PR comment posting and repository access'
+    required: false
+    default: '${{ github.token }}'
+  diff:
+    description: 'Scan files changed since git ref (e.g. origin/main or ${{ github.base_ref }})'
+    required: false
+  staged:
+    description: 'Scan only git staged files (true/false)'
+    required: false
+    default: 'false'
+  path:
+    description: 'Target path or directory to inspect'
+    required: false
+    default: '.'
+  sarif_file:
+    description: 'Path where SARIF report should be generated (e.g. results.sarif)'
+    required: false
+    default: 'results.sarif'
+  annotations:
+    description: 'Output GitHub workflow command annotations (::error, ::warning)'
+    required: false
+    default: 'true'
+  pr_comment:
+    description: 'Post or update sticky PR comment with architecture analysis (true/false)'
+    required: false
+    default: 'true'
+
+outputs:
+  violations_count:
+    description: 'Total number of detected architectural violations'
+    value: '${{ steps.run-archon.outputs.violations_count }}'
+  errors_count:
+    description: 'Number of error severity violations'
+    value: '${{ steps.run-archon.outputs.errors_count }}'
+  warnings_count:
+    description: 'Number of warning severity violations'
+    value: '${{ steps.run-archon.outputs.warnings_count }}'
+  sarif_path:
+    description: 'Path to generated SARIF file'
+    value: '${{ inputs.sarif_file }}'
+  comment_file:
+    description: 'Path to generated PR comment file'
+    value: '${{ steps.run-archon.outputs.comment_file }}'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Ensure Archon CLI is installed
+      shell: bash
+      run: |
+        if command -v archon &> /dev/null; then
+          echo "Archon CLI is already available on PATH: $(archon --version 2>/dev/null || echo 'installed')"
+        else
+          echo "Installing Archon via Cargo workspace..."
+          cargo install --path "${{ github.action_path }}/crates/archon-cli" --locked || cargo install --path "./crates/archon-cli" --locked
+        fi
+
+    - name: Execute Archon check
+      id: run-archon
+      shell: bash
+      env:
+        INPUT_CONFIG: ${{ inputs.config_path }}
+        INPUT_BASELINE: ${{ inputs.baseline_path }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_DIFF: ${{ inputs.diff }}
+        INPUT_STAGED: ${{ inputs.staged }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_SARIF: ${{ inputs.sarif_file }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+      run: |
+        ARGS=("check" "$INPUT_PATH")
+        if [ -n "$INPUT_CONFIG" ]; then
+          ARGS+=("--config" "$INPUT_CONFIG")
+        fi
+        if [ -n "$INPUT_BASELINE" ]; then
+          ARGS+=("--baseline" "$INPUT_BASELINE")
+        fi
+        if [ "$INPUT_STRICT" = "true" ]; then
+          ARGS+=("--strict")
+        fi
+        if [ "$INPUT_STAGED" = "true" ]; then
+          ARGS+=("--staged")
+        elif [ -n "$INPUT_DIFF" ]; then
+          ARGS+=("--diff" "$INPUT_DIFF")
+        fi
+        if [ "$INPUT_ANNOTATIONS" = "true" ]; then
+          ARGS+=("--github-annotations")
+        fi
+
+        # Generate SARIF report if requested
+        if [ -n "$INPUT_SARIF" ]; then
+          echo "Generating SARIF report to $INPUT_SARIF..."
+          archon "${ARGS[@]}" --format sarif > "$INPUT_SARIF" 2>/dev/null || true
+        fi
+
+        # Generate PR comment markdown
+        PR_COMMENT_FILE="archon-pr-comment.md"
+        archon "${ARGS[@]}" --format github-pr > "$PR_COMMENT_FILE" 2>/dev/null || true
+        echo "comment_file=$PR_COMMENT_FILE" >> "$GITHUB_OUTPUT"
+
+        # Execute check with requested format and capture exit code
+        echo "Running Archon check in format: $INPUT_FORMAT..."
+        OUTPUT_FILE=$(mktemp)
+        set +e
+        archon "${ARGS[@]}" --format "$INPUT_FORMAT" > "$OUTPUT_FILE"
+        EXIT_CODE=$?
+        set -e
+
+        cat "$OUTPUT_FILE"
+
+        exit $EXIT_CODE
+
+    - name: Post PR Sticky Comment
+      if: ${{ inputs.pr_comment == 'true' && github.event_name == 'pull_request' && always() }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ inputs.github_token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -f "archon-pr-comment.md" ] && [ -n "$PR_NUMBER" ]; then
+          echo "Posting Archon architectural report to PR #$PR_NUMBER..."
+          gh pr comment "$PR_NUMBER" --body-file archon-pr-comment.md --edit-last || gh pr comment "$PR_NUMBER" --body-file archon-pr-comment.md || true
+        fi
