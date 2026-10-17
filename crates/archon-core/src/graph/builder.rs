@@ -27,6 +27,13 @@ impl CodeGraphBuilder {
         }
     }
 
+    /// Creates a new `CodeGraphBuilder` with pre-allocated node and edge capacities.
+    pub fn with_capacity(nodes: usize, edges: usize) -> Self {
+        Self {
+            graph: CodeGraph::with_capacity(nodes, edges),
+        }
+    }
+
     /// Initializes a builder wrapping an existing `CodeGraph`.
     pub fn with_graph(graph: CodeGraph) -> Self {
         Self { graph }

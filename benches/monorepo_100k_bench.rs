@@ -105,6 +105,35 @@ fn bench_monorepo_100k(c: &mut Criterion) {
         });
     });
 
+    // E. End-to-End Evaluation (<150ms verification)
+    group.bench_function("end_to_end_evaluation", |b| {
+        b.iter(|| {
+            let scan_res = scan_and_build_graph(&root, &config, false)
+                .expect("Scan for end-to-end evaluation failed");
+            let mut e2e_violations = scan_res.engine.evaluate(&scan_res.graph);
+            if config.cycles.enabled {
+                e2e_violations.extend(scan_res.engine.check_cycle_violations(&scan_res.graph));
+            }
+            let e2e_summary = scan_res.engine.summary(&e2e_violations);
+            let e2e_context = ReportContext {
+                violations: &e2e_violations,
+                summary: &e2e_summary,
+                files_scanned: scan_res.discovered_files.len(),
+                edges_count: scan_res.graph.edge_count(),
+                rules_count,
+                duration,
+                baseline_status: None,
+                config: &config,
+                root: root.clone(),
+                strict: false,
+            };
+            let output = formatter
+                .format_report(&e2e_context)
+                .expect("End-to-end formatting failed");
+            criterion::black_box(output);
+        });
+    });
+
     group.finish();
 }
 

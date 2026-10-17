@@ -8,12 +8,16 @@
 
 pub mod entity;
 pub mod impact;
+pub mod intern;
 pub mod relation;
 pub mod span;
 pub mod symbol;
 
 pub use entity::{EntityKind, EntityNode, Visibility};
 pub use impact::{AffectedEntity, ImpactReport, ImpactStatistics, ImpactedNode};
+pub use intern::{
+    global_interner, intern_str, resolve_interned, ConcurrentInterner, InternedStr, StringInterner,
+};
 pub use relation::{DependencyEdge, DependencyKind};
 pub use span::{Position, Span};
 pub use symbol::{SymbolPath, SymbolTable};

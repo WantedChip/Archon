@@ -30,6 +30,14 @@ pub enum ParserError {
     /// Tree-sitter engine or grammar initialization failure.
     #[error("Tree-sitter error: {0}")]
     TreeSitterError(String),
+
+    /// I/O error reading source file.
+    #[error("I/O error: {0}")]
+    IoError(String),
+
+    /// UTF-8 decoding error in source file.
+    #[error("UTF-8 error: {0}")]
+    Utf8Error(String),
 }
 
 impl From<ParserError> for archon_core::ArchonError {

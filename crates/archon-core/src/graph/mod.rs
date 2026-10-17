@@ -57,6 +57,14 @@ impl CodeGraph {
         }
     }
 
+    /// Creates a new `CodeGraph` with pre-allocated node and edge capacities.
+    pub fn with_capacity(nodes: usize, edges: usize) -> Self {
+        Self {
+            graph: StableDiGraph::with_capacity(nodes, edges),
+            id_to_index: HashMap::with_capacity(nodes),
+        }
+    }
+
     /// Inserts a node into the graph if it does not exist, or updates its payload if it already exists.
     ///
     /// Returns the stable `NodeIndex` of the node.

@@ -2,12 +2,17 @@
 
 pub mod error;
 pub mod languages;
+pub mod parallel;
 pub mod resolver;
 
 pub use error::ParserError;
 pub use languages::{
     DiagnosticSeverity, GoParser, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
     PythonParser, RustParser, TypeScriptParser,
+};
+pub use parallel::{
+    parse_disk_files_parallel, parse_file_from_disk, parse_files_parallel,
+    parse_source_by_extension, FileBuffer, ParallelParser, MMAP_THRESHOLD_BYTES,
 };
 pub use resolver::{
     GoResolver, PathResolver, PythonResolver, ResolvedPath, ResolvedTarget, ResolverError,

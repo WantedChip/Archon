@@ -53,6 +53,9 @@ colored = "3.1"
 jsonschema = "0.33"
 predicates = "3.1"
 tempfile = "3.10"
+memmap2 = "0.9"
+rayon = "1.10"
+ignore = "0.4"
 
 [workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }

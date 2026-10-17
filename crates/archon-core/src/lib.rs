@@ -44,8 +44,9 @@ pub use rules::{
     SuppressionTable, SuppressionViolation, Violation, ViolationSummary,
 };
 pub use types::{
-    AffectedEntity, DependencyKind, EntityKind, EntityNode, ImpactReport, ImpactStatistics,
-    ImpactedNode, Position, Span, SymbolPath, SymbolTable, Visibility,
+    global_interner, intern_str, resolve_interned, AffectedEntity, ConcurrentInterner,
+    DependencyKind, EntityKind, EntityNode, ImpactReport, ImpactStatistics, ImpactedNode,
+    InternedStr, Position, Span, StringInterner, SymbolPath, SymbolTable, Visibility,
 };
 
 #[cfg(test)]

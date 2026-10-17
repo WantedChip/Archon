@@ -223,6 +223,18 @@ impl CacheEngine {
         self.stats.reset();
     }
 
+    /// Increments the cache hit counter.
+    #[inline]
+    pub fn record_hit(&mut self) {
+        self.stats.record_hit();
+    }
+
+    /// Increments the cache miss counter.
+    #[inline]
+    pub fn record_miss(&mut self) {
+        self.stats.record_miss();
+    }
+
     /// Updates the active configuration hash.
     ///
     /// If the configuration hash differs from the existing manifest, all cached entries
