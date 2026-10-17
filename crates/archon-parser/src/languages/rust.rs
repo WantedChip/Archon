@@ -158,7 +158,7 @@ impl<'a> RustExtractor<'a> {
     }
 
     fn node_text(&self, node: &Node<'_>) -> &'a str {
-        &self.source[node.byte_range()]
+        crate::error::safe_node_text(self.source, node)
     }
 
     fn current_scope(&self) -> String {
@@ -204,6 +204,8 @@ impl<'a> RustExtractor<'a> {
         for child in root.children(&mut cursor) {
             self.visit_item(child);
         }
+
+        crate::error::deduplicate_diagnostics(&mut self.diagnostics);
     }
 
     fn collect_diagnostics(&mut self, node: Node<'a>) {

@@ -167,7 +167,7 @@ impl<'a> PythonExtractor<'a> {
     }
 
     fn node_text(&self, node: &Node<'_>) -> &'a str {
-        &self.source[node.byte_range()]
+        crate::error::safe_node_text(self.source, node)
     }
 
     fn find_child_by_kind(&self, node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
@@ -244,6 +244,9 @@ impl<'a> PythonExtractor<'a> {
                 }
             }
         }
+
+        // Deduplicate collected diagnostics across error nodes
+        crate::error::deduplicate_diagnostics(&mut self.diagnostics);
     }
 
     fn collect_diagnostics(&mut self, node: Node<'a>) {
@@ -574,10 +577,27 @@ impl<'a> PythonExtractor<'a> {
                 "import_from_statement" => self.extract_import_from_statement(&child),
                 "if_statement" => self.visit_if_statement(&child),
                 "try_statement" => self.visit_try_statement(&child),
+                "with_statement" | "for_statement" | "while_statement" => {
+                    if let Some(body) = child.child_by_field_name("body") {
+                        self.visit_block(&body);
+                    }
+                }
                 "class_definition" => self.extract_class(&child, Vec::new()),
                 "function_definition" => self.extract_function(&child, Vec::new(), true),
                 "decorated_definition" => self.visit_decorated_definition(&child),
-                _ => {}
+                _ => {
+                    // In case of error nodes or other compound statements, recursively scan for imports
+                    if child.is_error() {
+                        let mut inner_cursor = child.walk();
+                        for inner in child.children(&mut inner_cursor) {
+                            if inner.kind() == "import_statement" {
+                                self.extract_import_statement(&inner);
+                            } else if inner.kind() == "import_from_statement" {
+                                self.extract_import_from_statement(&inner);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -837,6 +857,7 @@ impl<'a> PythonExtractor<'a> {
                 docs.push(doc);
                 entity = entity.with_doc_comments(docs);
             }
+            self.visit_block(&body);
         }
 
         self.entities.push(entity);
@@ -930,6 +951,7 @@ impl<'a> PythonExtractor<'a> {
                 docs.push(doc);
                 entity = entity.with_doc_comments(docs);
             }
+            self.visit_block(&body);
         }
 
         self.entities.push(entity);

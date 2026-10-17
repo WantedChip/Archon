@@ -114,6 +114,23 @@ impl GraphEdge {
         self.call_sites.push(span);
         self.increment_weight();
     }
+
+    /// Marks this edge as an explicit re-export statement.
+    pub fn with_reexport(mut self, is_reexport: bool) -> Self {
+        if is_reexport {
+            self.metadata
+                .insert("is_reexport".to_string(), "true".to_string());
+        } else {
+            self.metadata.remove("is_reexport");
+        }
+        self
+    }
+
+    /// Returns true if this edge represents an explicit re-export statement.
+    pub fn is_reexport(&self) -> bool {
+        self.metadata.get("is_reexport").map(String::as_str) == Some("true")
+            || self.metadata.get("reexport").map(String::as_str) == Some("true")
+    }
 }
 
 impl From<DependencyEdge> for GraphEdge {

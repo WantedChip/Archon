@@ -143,6 +143,33 @@ impl CodeGraphBuilder {
         Ok(())
     }
 
+    /// Ingests a file compilation unit with fully constructed `GraphEdge` dependencies.
+    pub fn ingest_file_edges(
+        &mut self,
+        file_path: &str,
+        entities: &[EntityNode],
+        dependencies: &[(String, GraphEdge)],
+        layer: Option<&str>,
+    ) -> Result<()> {
+        self.add_file(file_path, layer);
+
+        for entity in entities {
+            self.add_entity(entity, Some(file_path), layer);
+        }
+
+        for (target_id, edge) in dependencies {
+            if !self.graph.contains_node(target_id) {
+                let placeholder =
+                    GraphNode::new(target_id, GraphNodeKind::Symbol, target_id.as_str());
+                self.graph.add_or_get_node(placeholder);
+            }
+
+            self.graph.add_edge(file_path, target_id, edge.clone())?;
+        }
+
+        Ok(())
+    }
+
     /// Ingests a deserialized `CachedFileEntry` directly into the `CodeGraph`.
     pub fn ingest_cached_entry(
         &mut self,

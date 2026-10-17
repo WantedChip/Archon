@@ -325,6 +325,62 @@ impl CodeGraph {
         self.graph.edge_weight_mut(e)
     }
 
+    /// Returns all directed edges connecting `source_id` to `target_id`.
+    pub fn find_all_edges<'a>(&'a self, source_id: &str, target_id: &str) -> Vec<&'a GraphEdge> {
+        let Some(&s) = self.id_to_index.get(source_id) else {
+            return Vec::new();
+        };
+        let Some(&t) = self.id_to_index.get(target_id) else {
+            return Vec::new();
+        };
+
+        self.graph
+            .edges_connecting(s, t)
+            .map(|e| e.weight())
+            .collect()
+    }
+
+    /// Traces a chain of re-export edges starting from `start_id`, returning the ordered sequence of nodes visited.
+    ///
+    /// Detects cycles to prevent infinite loops, terminating when a node has no outgoing re-export edges.
+    pub fn resolve_reexport_chain<'a>(&'a self, start_id: &str) -> Vec<&'a GraphNode> {
+        let mut chain = Vec::new();
+        let mut visited = HashSet::new();
+        let mut curr_id = start_id;
+
+        while let Some(node) = self.get_node(curr_id) {
+            if !visited.insert(curr_id) {
+                // Circular re-export loop encountered; terminate
+                break;
+            }
+            chain.push(node);
+
+            // Find next hop via an outgoing re-export edge
+            let mut next_hop = None;
+            for (target_node, edge) in self.outgoing_dependencies(curr_id) {
+                if edge.is_reexport() {
+                    next_hop = Some(target_node.id.as_str());
+                    break;
+                }
+            }
+
+            match next_hop {
+                Some(next) => curr_id = next,
+                None => break,
+            }
+        }
+
+        chain
+    }
+
+    /// Resolves the true originating definition node at the end of a barrel re-export chain (`A -> B -> C`).
+    ///
+    /// If `start_id` has no outbound re-exports, returns `self.get_node(start_id)`.
+    pub fn resolve_originating_definition<'a>(&'a self, start_id: &str) -> Option<&'a GraphNode> {
+        let chain = self.resolve_reexport_chain(start_id);
+        chain.last().copied()
+    }
+
     /// Returns an iterator over all nodes in the graph.
     pub fn nodes(&self) -> impl Iterator<Item = &GraphNode> {
         self.graph.node_weights()

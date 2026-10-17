@@ -5,7 +5,9 @@ pub mod languages;
 pub mod parallel;
 pub mod resolver;
 
-pub use error::ParserError;
+pub use error::{
+    deduplicate_diagnostics, safe_byte_slice, safe_node_text, ErrorRecoveryMode, ParserError,
+};
 pub use languages::{
     DiagnosticSeverity, GoParser, LanguageParser, ParseResult, ParsedDependency, ParserDiagnostic,
     PythonParser, RustParser, TypeScriptParser,

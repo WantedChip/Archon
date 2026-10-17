@@ -136,7 +136,7 @@ impl<'a> TypeScriptExtractor<'a> {
     }
 
     fn node_text(&self, node: &Node<'_>) -> &'a str {
-        &self.source[node.byte_range()]
+        crate::error::safe_node_text(self.source, node)
     }
 
     fn find_child_by_kind(&self, node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
@@ -176,6 +176,9 @@ impl<'a> TypeScriptExtractor<'a> {
                 }
             }
         }
+
+        // Deduplicate collected diagnostics across error nodes
+        crate::error::deduplicate_diagnostics(&mut self.diagnostics);
     }
 
     fn collect_diagnostics(&mut self, node: Node<'a>) {
@@ -311,18 +314,17 @@ impl<'a> TypeScriptExtractor<'a> {
 
     fn extract_es_import(&mut self, node: &Node<'a>) {
         let span = TypeScriptParser::node_to_span(node);
-        let mut is_type_only = false;
+        let mut is_statement_type_only = false;
         let mut source_module = String::new();
-        let mut symbols = Vec::new();
-        let mut all_specifiers_are_type = true;
-        let mut has_specifiers = false;
+        let mut runtime_symbols = Vec::new();
+        let mut type_symbols = Vec::new();
 
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             match child.kind() {
                 "type" => {
-                    // e.g. `import type { ... }`
-                    is_type_only = true;
+                    // e.g. `import type { ... }` or `import type Foo from '...'`
+                    is_statement_type_only = true;
                 }
                 "string" => {
                     source_module = TypeScriptParser::unquote(self.node_text(&child));
@@ -331,31 +333,40 @@ impl<'a> TypeScriptExtractor<'a> {
                     let mut clause_cursor = child.walk();
                     for clause_child in child.children(&mut clause_cursor) {
                         match clause_child.kind() {
+                            "type" => {
+                                is_statement_type_only = true;
+                            }
                             "identifier" => {
                                 // Default import: `import React from 'react'`
-                                symbols.push(self.node_text(&clause_child).to_string());
-                                all_specifiers_are_type = false;
-                                has_specifiers = true;
+                                let name = self.node_text(&clause_child).to_string();
+                                if is_statement_type_only {
+                                    type_symbols.push(name);
+                                } else {
+                                    runtime_symbols.push(name);
+                                }
                             }
                             "namespace_import" => {
                                 // `import * as React from 'react'`
-                                symbols.push(self.node_text(&clause_child).to_string());
-                                all_specifiers_are_type = false;
-                                has_specifiers = true;
+                                let name = self.node_text(&clause_child).to_string();
+                                if is_statement_type_only {
+                                    type_symbols.push(name);
+                                } else {
+                                    runtime_symbols.push(name);
+                                }
                             }
                             "named_imports" => {
                                 let mut spec_cursor = clause_child.walk();
                                 for spec in clause_child.children(&mut spec_cursor) {
                                     if spec.kind() == "import_specifier" {
-                                        has_specifiers = true;
-                                        let mut is_spec_type = false;
+                                        let mut is_spec_type = is_statement_type_only;
                                         let mut spec_name = String::new();
 
                                         let mut inner_cursor = spec.walk();
                                         for spec_part in spec.children(&mut inner_cursor) {
                                             if spec_part.kind() == "type" {
                                                 is_spec_type = true;
-                                            } else if spec_part.kind() == "identifier"
+                                            } else if (spec_part.kind() == "identifier"
+                                                || spec_part.kind() == "type_identifier")
                                                 && spec_name.is_empty()
                                             {
                                                 spec_name = self.node_text(&spec_part).to_string();
@@ -363,10 +374,11 @@ impl<'a> TypeScriptExtractor<'a> {
                                         }
 
                                         if !spec_name.is_empty() {
-                                            symbols.push(spec_name);
-                                        }
-                                        if !is_spec_type {
-                                            all_specifiers_are_type = false;
+                                            if is_spec_type {
+                                                type_symbols.push(spec_name);
+                                            } else {
+                                                runtime_symbols.push(spec_name);
+                                            }
                                         }
                                     }
                                 }
@@ -379,29 +391,63 @@ impl<'a> TypeScriptExtractor<'a> {
             }
         }
 
-        // If explicitly tagged with `type` keyword, or if every imported specifier is `type`
-        if has_specifiers && all_specifiers_are_type {
-            is_type_only = true;
-        }
-
-        let kind = if is_type_only {
-            DependencyKind::TypeOnlyImport
-        } else {
-            DependencyKind::RuntimeImport
-        };
-
         if !source_module.is_empty() {
-            let dep = ParsedDependency::new(self.file_id, source_module, kind, span)
+            if is_statement_type_only {
+                let mut symbols = type_symbols;
+                symbols.extend(runtime_symbols);
+                let dep = ParsedDependency::new(
+                    self.file_id,
+                    source_module,
+                    DependencyKind::TypeOnlyImport,
+                    span,
+                )
                 .with_symbols(symbols);
-            self.dependencies.push(dep);
+                self.dependencies.push(dep);
+            } else {
+                let has_runtime = !runtime_symbols.is_empty();
+                let has_type = !type_symbols.is_empty();
+
+                if has_runtime {
+                    let dep = ParsedDependency::new(
+                        self.file_id,
+                        source_module.clone(),
+                        DependencyKind::RuntimeImport,
+                        span,
+                    )
+                    .with_symbols(runtime_symbols);
+                    self.dependencies.push(dep);
+                }
+
+                if has_type {
+                    let dep = ParsedDependency::new(
+                        self.file_id,
+                        source_module.clone(),
+                        DependencyKind::TypeOnlyImport,
+                        span,
+                    )
+                    .with_symbols(type_symbols);
+                    self.dependencies.push(dep);
+                }
+
+                if !has_runtime && !has_type {
+                    let dep = ParsedDependency::new(
+                        self.file_id,
+                        source_module,
+                        DependencyKind::RuntimeImport,
+                        span,
+                    );
+                    self.dependencies.push(dep);
+                }
+            }
         }
     }
 
     fn extract_export_statement(&mut self, node: &Node<'a>) {
         let span = TypeScriptParser::node_to_span(node);
-        let mut is_type_export = false;
+        let mut is_statement_type_export = false;
         let mut source_module = String::new();
-        let mut symbols = Vec::new();
+        let mut runtime_symbols = Vec::new();
+        let mut type_symbols = Vec::new();
         let mut is_barrel = false;
         let mut has_from = false;
 
@@ -413,34 +459,63 @@ impl<'a> TypeScriptExtractor<'a> {
                 let name = self.extract_decorator_name(&child);
                 self.pending_decorators.push((name, text));
             } else if child.kind() == "type" {
-                is_type_export = true;
+                is_statement_type_export = true;
             } else if child.kind() == "from" {
                 has_from = true;
             } else if child.kind() == "string" {
                 source_module = TypeScriptParser::unquote(self.node_text(&child));
             } else if child.kind() == "*" {
                 is_barrel = true;
-                symbols.push("*".to_string());
+                runtime_symbols.push("*".to_string());
             } else if child.kind() == "namespace_export" {
                 is_barrel = true;
-                symbols.push(self.node_text(&child).to_string());
+                runtime_symbols.push(self.node_text(&child).to_string());
             } else if child.kind() == "export_clause" {
                 let mut clause_cursor = child.walk();
                 for spec in child.children(&mut clause_cursor) {
                     if spec.kind() == "export_specifier" {
                         let mut spec_name = String::new();
+                        let mut alias_name = String::new();
+                        let mut is_spec_type = is_statement_type_export;
+                        let mut seen_as = false;
+
                         let mut inner_cursor = spec.walk();
                         for part in spec.children(&mut inner_cursor) {
                             if part.kind() == "type" {
-                                is_type_export = true;
-                            } else if part.kind() == "identifier" && spec_name.is_empty() {
-                                spec_name = self.node_text(&part).to_string();
+                                is_spec_type = true;
+                            } else if part.kind() == "as" {
+                                seen_as = true;
+                            } else if part.kind() == "identifier"
+                                || part.kind() == "type_identifier"
+                            {
+                                if !seen_as && spec_name.is_empty() {
+                                    spec_name = self.node_text(&part).to_string();
+                                } else if seen_as && alias_name.is_empty() {
+                                    alias_name = self.node_text(&part).to_string();
+                                }
                             }
                         }
+
                         if !spec_name.is_empty() {
-                            symbols.push(spec_name.clone());
+                            let exported_name = if !alias_name.is_empty() {
+                                alias_name.clone()
+                            } else {
+                                spec_name.clone()
+                            };
+
+                            if is_spec_type {
+                                type_symbols.push(spec_name.clone());
+                            } else {
+                                runtime_symbols.push(spec_name.clone());
+                            }
+
                             if !has_from {
                                 self.exported_names.insert(spec_name);
+                                if !alias_name.is_empty() {
+                                    self.exported_names.insert(alias_name);
+                                }
+                            } else {
+                                self.exported_names.insert(exported_name);
                             }
                         }
                     }
@@ -473,28 +548,58 @@ impl<'a> TypeScriptExtractor<'a> {
 
         // If this export has a source module, it's a re-export dependency!
         if !source_module.is_empty() {
-            let kind = if is_type_export {
-                DependencyKind::TypeOnlyImport
-            } else {
-                DependencyKind::RuntimeImport
-            };
-
-            let dep = ParsedDependency::new(self.file_id, source_module, kind, span)
+            if is_statement_type_export {
+                let mut symbols = type_symbols;
+                symbols.extend(runtime_symbols);
+                let dep = ParsedDependency::new(
+                    self.file_id,
+                    source_module,
+                    DependencyKind::TypeOnlyImport,
+                    span,
+                )
                 .with_symbols(symbols)
                 .with_reexport(true);
+                self.dependencies.push(dep);
+            } else {
+                let has_runtime = !runtime_symbols.is_empty();
+                let has_type = !type_symbols.is_empty();
 
-            self.dependencies.push(dep);
-        } else if is_barrel && !source_module.is_empty() {
-            let dep = ParsedDependency::new(
-                self.file_id,
-                source_module,
-                DependencyKind::RuntimeImport,
-                span,
-            )
-            .with_symbols(symbols)
-            .with_reexport(true);
+                if has_runtime {
+                    let dep = ParsedDependency::new(
+                        self.file_id,
+                        source_module.clone(),
+                        DependencyKind::RuntimeImport,
+                        span,
+                    )
+                    .with_symbols(runtime_symbols)
+                    .with_reexport(true);
+                    self.dependencies.push(dep);
+                }
 
-            self.dependencies.push(dep);
+                if has_type {
+                    let dep = ParsedDependency::new(
+                        self.file_id,
+                        source_module.clone(),
+                        DependencyKind::TypeOnlyImport,
+                        span,
+                    )
+                    .with_symbols(type_symbols)
+                    .with_reexport(true);
+                    self.dependencies.push(dep);
+                }
+
+                if !has_runtime && !has_type && is_barrel {
+                    let dep = ParsedDependency::new(
+                        self.file_id,
+                        source_module,
+                        DependencyKind::RuntimeImport,
+                        span,
+                    )
+                    .with_symbols(vec!["*".to_string()])
+                    .with_reexport(true);
+                    self.dependencies.push(dep);
+                }
+            }
         }
     }
 

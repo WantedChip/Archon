@@ -129,7 +129,7 @@ impl<'a> GoExtractor<'a> {
     }
 
     fn node_text(&self, node: &Node<'_>) -> &'a str {
-        &self.source[node.byte_range()]
+        crate::error::safe_node_text(self.source, node)
     }
 
     fn find_child_by_kind(&self, node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
@@ -179,6 +179,8 @@ impl<'a> GoExtractor<'a> {
         for child in root.children(&mut cursor) {
             self.visit_top_level_node(child);
         }
+
+        crate::error::deduplicate_diagnostics(&mut self.diagnostics);
     }
 
     fn collect_diagnostics(&mut self, node: Node<'a>) {
