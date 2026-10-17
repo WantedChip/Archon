@@ -1,0 +1,9 @@
+# Cloudflare Pages Configuration for Archon Web
+# Architecture Sentinel & Polyglot Graph Hub
+name = "archon-web"
+pages_build_output_dir = "dist"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+NODE_VERSION = "20.18.0"
