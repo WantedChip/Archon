@@ -353,6 +353,12 @@ impl LanguageServer for ArchonLanguageServer {
         self.publish_diagnostics_all(None).await;
     }
 
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let state = self.state.read().await;
+        let hover = crate::hover::HoverProvider::provide_hover(&params, &state);
+        Ok(hover)
+    }
+
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let state = self.state.read().await;
         let actions = crate::code_actions::CodeActionProvider::provide_actions(&params, &state);
