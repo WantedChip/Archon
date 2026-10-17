@@ -1,5 +1,6 @@
 //! Handler for `archon check` / `archon scan` architectural rule and cycle verification.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -10,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::{CheckFormat, EXIT_ERROR, EXIT_SUCCESS, EXIT_VIOLATIONS};
 use crate::formatters::{create_formatter, ReportContext};
+use crate::git::{
+    get_diff_files, get_staged_files, is_violation_in_changed_files, normalize_git_path,
+};
 use crate::scanner::scan_and_build_graph;
 
 /// Options for configuring rule validation execution.
@@ -81,12 +85,90 @@ pub fn run(options: CheckOptions) -> Result<i32> {
         }
     };
 
-    if options.staged {
+    // Check git staged or diff filters
+    let changed_files_filter: Option<HashSet<String>> = if options.staged {
         tracing::info!("Git staged mode active for check");
-    }
-    if let Some(ref r) = options.diff {
-        tracing::info!("Git diff mode active against '{}'", r);
-    }
+        let staged_paths = match get_staged_files(&root) {
+            Ok(paths) => paths,
+            Err(e) => {
+                eprintln!("Error querying git staged files: {e}");
+                return Ok(EXIT_ERROR);
+            }
+        };
+
+        if staged_paths.is_empty() {
+            tracing::info!("No staged files found in git repository");
+            let duration = start_time.elapsed();
+            let summary = archon_core::rules::ViolationSummary::default();
+            let context = ReportContext {
+                violations: &[],
+                summary: &summary,
+                files_scanned: 0,
+                edges_count: 0,
+                rules_count: config.rules.len()
+                    + if config.cycles.enabled { 1 } else { 0 }
+                    + if config.public_api.enabled { 1 } else { 0 },
+                duration,
+                baseline_status: None,
+                config: &config,
+                root: root.clone(),
+                strict: options.strict,
+            };
+
+            let formatter = create_formatter(options.format);
+            let output = formatter.format_report(&context)?;
+            print!("{output}");
+            if !output.ends_with('\n') {
+                println!();
+            }
+            return Ok(EXIT_SUCCESS);
+        }
+
+        let set: HashSet<String> = staged_paths.into_iter().map(normalize_git_path).collect();
+        Some(set)
+    } else if let Some(ref base_ref) = options.diff {
+        tracing::info!("Git diff mode active against '{base_ref}'");
+        let diff_paths = match get_diff_files(&root, base_ref) {
+            Ok(paths) => paths,
+            Err(e) => {
+                eprintln!("Error querying git diff against '{base_ref}': {e}");
+                return Ok(EXIT_ERROR);
+            }
+        };
+
+        if diff_paths.is_empty() {
+            tracing::info!("No changed files found in git diff against '{base_ref}'");
+            let duration = start_time.elapsed();
+            let summary = archon_core::rules::ViolationSummary::default();
+            let context = ReportContext {
+                violations: &[],
+                summary: &summary,
+                files_scanned: 0,
+                edges_count: 0,
+                rules_count: config.rules.len()
+                    + if config.cycles.enabled { 1 } else { 0 }
+                    + if config.public_api.enabled { 1 } else { 0 },
+                duration,
+                baseline_status: None,
+                config: &config,
+                root: root.clone(),
+                strict: options.strict,
+            };
+
+            let formatter = create_formatter(options.format);
+            let output = formatter.format_report(&context)?;
+            print!("{output}");
+            if !output.ends_with('\n') {
+                println!();
+            }
+            return Ok(EXIT_SUCCESS);
+        }
+
+        let set: HashSet<String> = diff_paths.into_iter().map(normalize_git_path).collect();
+        Some(set)
+    } else {
+        None
+    };
 
     let scan_result = match scan_and_build_graph(&root, &config, options.no_cache) {
         Ok(res) => res,
@@ -103,6 +185,11 @@ pub fn run(options: CheckOptions) -> Result<i32> {
                 .engine
                 .check_cycle_violations(&scan_result.graph),
         );
+    }
+
+    // Filter violations to only those originating from or participating in modified files
+    if let Some(ref filter_files) = changed_files_filter {
+        all_violations.retain(|v| is_violation_in_changed_files(v, filter_files));
     }
 
     // Determine baseline configuration
@@ -157,10 +244,16 @@ pub fn run(options: CheckOptions) -> Result<i32> {
         + if config.cycles.enabled { 1 } else { 0 }
         + if config.public_api.enabled { 1 } else { 0 };
 
+    let files_scanned = if let Some(ref filter_files) = changed_files_filter {
+        filter_files.len()
+    } else {
+        scan_result.discovered_files.len()
+    };
+
     let context = ReportContext {
         violations: &active_violations,
         summary: &summary,
-        files_scanned: scan_result.discovered_files.len(),
+        files_scanned,
         edges_count,
         rules_count,
         duration,

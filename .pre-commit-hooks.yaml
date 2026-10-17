@@ -1,0 +1,7 @@
+- id: archon-check
+  name: Archon Architecture Check
+  description: Fast architectural boundary and dependency validation on staged files
+  entry: archon check --staged
+  language: system
+  pass_filenames: false
+  always_run: true

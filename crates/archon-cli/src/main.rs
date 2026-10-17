@@ -5,6 +5,7 @@ use clap::Parser;
 pub mod cli;
 pub mod commands;
 pub mod formatters;
+pub mod git;
 pub mod scanner;
 
 use cli::{Cli, Commands, EXIT_ERROR, EXIT_SUCCESS};

@@ -97,11 +97,11 @@ pub enum Commands {
         strict: bool,
 
         /// Scan only git staged files.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "diff")]
         staged: bool,
 
         /// Scan files changed since git ref.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "staged")]
         diff: Option<String>,
 
         /// Bypass the content-hashed incremental cache.
