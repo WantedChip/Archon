@@ -228,11 +228,7 @@ impl PythonResolver {
         // Ascend `dot_count - 1` directories
         let mut target_dir = start_dir.to_path_buf();
         for _ in 1..dot_count {
-            if let Some(parent) = target_dir.parent() {
-                target_dir = parent.to_path_buf();
-            } else {
-                return None;
-            }
+            target_dir = target_dir.parent()?.to_path_buf();
         }
 
         if remainder.is_empty() {

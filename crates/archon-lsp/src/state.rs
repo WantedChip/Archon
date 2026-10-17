@@ -377,6 +377,10 @@ impl ServerState {
             None => return Ok(()),
         };
 
+        if self.engine.is_none() {
+            let _ = self.load_config();
+        }
+
         let parse_result =
             match parse_source(&buffer.rel_path, &buffer.text, Some(&buffer.language_id)) {
                 Ok(pr) => pr,
@@ -385,6 +389,14 @@ impl ServerState {
                     return Ok(());
                 }
             };
+
+        // Capture existing incoming edges to this file so dependencies from other files are preserved
+        let incoming_edges: Vec<(String, archon_core::graph::GraphEdge)> = self
+            .graph
+            .incoming_dependents(&buffer.rel_path)
+            .into_iter()
+            .map(|(node, edge)| (node.id.clone(), edge.clone()))
+            .collect();
 
         // Remove old file subgraph from CodeGraph
         self.graph.remove_file_subgraph(&buffer.rel_path);
@@ -422,6 +434,18 @@ impl ServerState {
 
         // Re-ingest file into CodeGraph
         let mut builder = CodeGraphBuilder::with_graph(std::mem::take(&mut self.graph));
+
+        for (target, _, _) in &deps_for_builder {
+            let ext = Path::new(target)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if is_supported_extension(&ext) {
+                builder.add_file(target, None);
+            }
+        }
+
         builder
             .ingest_file(
                 &buffer.rel_path,
@@ -430,6 +454,14 @@ impl ServerState {
                 None,
             )
             .with_context(|| format!("Failed to ingest '{}' into graph", buffer.rel_path))?;
+
+        // Restore incoming edges from other files
+        for (source_id, edge) in incoming_edges {
+            if source_id != buffer.rel_path {
+                let _ = builder.add_dependency(&source_id, &buffer.rel_path, edge);
+            }
+        }
+
         self.graph = builder.build();
 
         // Update rule engine suppressions and re-assign layers
@@ -489,6 +521,18 @@ impl ServerState {
 
                         let mut builder =
                             CodeGraphBuilder::with_graph(std::mem::take(&mut self.graph));
+
+                        for (target, _, _) in &deps {
+                            let ext = Path::new(target)
+                                .extension()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("")
+                                .to_lowercase();
+                            if is_supported_extension(&ext) {
+                                builder.add_file(target, None);
+                            }
+                        }
+
                         let _ = builder.ingest_file(&buf.rel_path, &pr.entities, &deps, None);
                         self.graph = builder.build();
 
@@ -529,54 +573,53 @@ impl ServerState {
                     self.graph.remove_file_subgraph(&rel_path);
                     self.discovered_files.remove(&rel_path);
                 }
-                FileChangeType::CREATED | FileChangeType::CHANGED => {
-                    // If file is open in memory, client will send didChange, so do not override buffer
-                    if !self.documents.contains_key(&event.uri) && path.exists() {
-                        if let Ok(content) = std::fs::read_to_string(&path) {
-                            if let Ok(pr) = parse_source(&rel_path, &content, None) {
-                                self.graph.remove_file_subgraph(&rel_path);
+                FileChangeType::CREATED | FileChangeType::CHANGED
+                    if !self.documents.contains_key(&event.uri) && path.exists() =>
+                {
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        if let Ok(pr) = parse_source(&rel_path, &content, None) {
+                            self.graph.remove_file_subgraph(&rel_path);
 
-                                let resolver = self
-                                    .workspace_root
-                                    .as_ref()
-                                    .and_then(|root| ResolverFactory::for_file(&path, root).ok());
+                            let resolver = self
+                                .workspace_root
+                                .as_ref()
+                                .and_then(|root| ResolverFactory::for_file(&path, root).ok());
 
-                                let mut deps = Vec::with_capacity(pr.dependencies.len());
-                                for dep in &pr.dependencies {
-                                    let target = if let (Some(ref res), Some(ref root)) =
-                                        (&resolver, self.workspace_root.as_ref())
-                                    {
-                                        match res.resolve(&path, &dep.target) {
-                                            Ok(resolved) => match resolved.target {
-                                                ResolvedTarget::File(p)
-                                                | ResolvedTarget::Directory(p) => {
-                                                    if let Ok(rel) = p.strip_prefix(root) {
-                                                        rel.to_string_lossy().replace('\\', "/")
-                                                    } else {
-                                                        p.to_string_lossy().replace('\\', "/")
-                                                    }
+                            let mut deps = Vec::with_capacity(pr.dependencies.len());
+                            for dep in &pr.dependencies {
+                                let target = if let (Some(ref res), Some(ref root)) =
+                                    (&resolver, self.workspace_root.as_ref())
+                                {
+                                    match res.resolve(&path, &dep.target) {
+                                        Ok(resolved) => match resolved.target {
+                                            ResolvedTarget::File(p)
+                                            | ResolvedTarget::Directory(p) => {
+                                                if let Ok(rel) = p.strip_prefix(root) {
+                                                    rel.to_string_lossy().replace('\\', "/")
+                                                } else {
+                                                    p.to_string_lossy().replace('\\', "/")
                                                 }
-                                                ResolvedTarget::External(pkg) => pkg,
-                                            },
-                                            Err(_) => dep.target.clone(),
-                                        }
-                                    } else {
-                                        dep.target.clone()
-                                    };
-                                    deps.push((target, dep.kind, Some(dep.span)));
-                                }
-
-                                let mut builder =
-                                    CodeGraphBuilder::with_graph(std::mem::take(&mut self.graph));
-                                let _ = builder.ingest_file(&rel_path, &pr.entities, &deps, None);
-                                self.graph = builder.build();
-
-                                if let Some(ref mut engine) = self.engine {
-                                    engine.parse_file_suppressions(&rel_path, &content);
-                                    engine.assign_layers(&mut self.graph);
-                                }
-                                self.discovered_files.insert(rel_path);
+                                            }
+                                            ResolvedTarget::External(pkg) => pkg,
+                                        },
+                                        Err(_) => dep.target.clone(),
+                                    }
+                                } else {
+                                    dep.target.clone()
+                                };
+                                deps.push((target, dep.kind, Some(dep.span)));
                             }
+
+                            let mut builder =
+                                CodeGraphBuilder::with_graph(std::mem::take(&mut self.graph));
+                            let _ = builder.ingest_file(&rel_path, &pr.entities, &deps, None);
+                            self.graph = builder.build();
+
+                            if let Some(ref mut engine) = self.engine {
+                                engine.parse_file_suppressions(&rel_path, &content);
+                                engine.assign_layers(&mut self.graph);
+                            }
+                            self.discovered_files.insert(rel_path);
                         }
                     }
                 }
@@ -613,6 +656,47 @@ impl ServerState {
     /// Finds an open document buffer by relative path.
     pub fn get_document_by_rel_path(&self, rel_path: &str) -> Option<&DocumentBuffer> {
         self.documents.values().find(|b| b.rel_path == rel_path)
+    }
+
+    /// Evaluates all active architectural violations and circular dependencies across the graph.
+    pub fn evaluate_violations(&mut self) -> Vec<archon_core::rules::violation::Violation> {
+        if self.engine.is_none() {
+            let _ = self.load_config();
+        }
+        let Some(ref engine) = self.engine else {
+            return Vec::new();
+        };
+
+        let mut violations = engine.evaluate(&self.graph);
+        let cycles_enabled = self
+            .config
+            .as_ref()
+            .map(|c| c.cycles.enabled)
+            .unwrap_or(true);
+
+        if cycles_enabled {
+            violations.extend(engine.check_cycle_violations(&self.graph));
+        }
+        violations
+    }
+
+    /// Evaluates all active architectural violations across the graph without mutating state.
+    pub fn evaluate_violations_ref(&self) -> Vec<archon_core::rules::violation::Violation> {
+        let Some(ref engine) = self.engine else {
+            return Vec::new();
+        };
+
+        let mut violations = engine.evaluate(&self.graph);
+        let cycles_enabled = self
+            .config
+            .as_ref()
+            .map(|c| c.cycles.enabled)
+            .unwrap_or(true);
+
+        if cycles_enabled {
+            violations.extend(engine.check_cycle_violations(&self.graph));
+        }
+        violations
     }
 }
 

@@ -225,11 +225,7 @@ impl RustResolver {
             // For mod.rs / lib.rs / main.rs, parent is already self's directory.
             // Each super:: ascends 1 level up.
             for _ in 0..super_count {
-                if let Some(parent) = current_dir.parent() {
-                    current_dir = parent.to_path_buf();
-                } else {
-                    return None;
-                }
+                current_dir = current_dir.parent()?.to_path_buf();
             }
         } else {
             // For a named file like `password.rs`, parent is already super (1st super level).
@@ -237,11 +233,7 @@ impl RustResolver {
             // super_count > 1 ascends super_count - 1 levels.
             if super_count > 1 {
                 for _ in 1..super_count {
-                    if let Some(parent) = current_dir.parent() {
-                        current_dir = parent.to_path_buf();
-                    } else {
-                        return None;
-                    }
+                    current_dir = current_dir.parent()?.to_path_buf();
                 }
             } else if is_self {
                 // For self:: in a named file, check submodules directory `<stem>/`

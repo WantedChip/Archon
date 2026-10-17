@@ -272,7 +272,7 @@ impl TypeScriptResolver {
         }
 
         // Sort descending by prefix length (longest prefix match first)
-        matching_patterns.sort_by(|a, b| b.2.cmp(&a.2));
+        matching_patterns.sort_by_key(|b| std::cmp::Reverse(b.2));
 
         for (pattern, targets, prefix_len) in matching_patterns {
             let (_, suffix) = pattern.split_once('*').unwrap();
