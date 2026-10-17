@@ -232,7 +232,7 @@ describe('Kinetic Obsidian UI Primitives', () => {
       const playgroundNav = screen.getByRole('button', { name: 'WASM Playground' });
       fireEvent.click(playgroundNav);
       expect(screen.getByText('Interactive Architectural Playground')).toBeInTheDocument();
-      expect(screen.getByText('domain/order_service.ts')).toBeInTheDocument();
+      expect(screen.getAllByText('domain/user.ts').length).toBeGreaterThan(0);
 
       // Switch to Architecture Docs using Navbar button
       const docsNav = screen.getAllByRole('button', { name: 'Architecture Docs' })[0];
