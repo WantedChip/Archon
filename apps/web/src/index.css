@@ -88,6 +88,60 @@ html, body {
   background: var(--border-focus);
 }
 
+/* Kinetic Obsidian Prism Syntax Theme */
+.token.comment,
+.token.prolog,
+.token.doctype,
+.token.cdata {
+  color: #64748B;
+  font-style: italic;
+}
+.token.punctuation {
+  color: #94A3B8;
+}
+.token.property,
+.token.tag,
+.token.boolean,
+.token.number,
+.token.constant,
+.token.symbol,
+.token.deleted {
+  color: #FBBF24;
+}
+.token.selector,
+.token.attr-name,
+.token.string,
+.token.char,
+.token.builtin,
+.token.inserted {
+  color: #00E599;
+}
+.token.operator,
+.token.entity,
+.token.url {
+  color: #38BDF8;
+}
+.token.atrule,
+.token.attr-value,
+.token.keyword {
+  color: #FF6B35;
+  font-weight: 600;
+}
+.token.function,
+.token.class-name {
+  color: #A855F7;
+}
+.token.regex,
+.token.important,
+.token.variable {
+  color: #FF4D4D;
+}
+
+/* Docs typography & anchor scroll styling */
+.doc-anchor {
+  scroll-margin-top: 5rem;
+}
+
 /* Reduced Motion Override */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {

@@ -1,18 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import {
-  Shield,
-  Terminal,
-  GitBranch,
-  Code2,
-} from 'lucide-react';
+import { Shield, Terminal } from 'lucide-react';
 import { Navbar, NavView } from './components/Navbar';
-import {
-  HairlineCard,
-  CommandHeader,
-  TerminalGutter,
-} from './components/ui';
 import { Landing } from './pages/Landing';
 import { Playground } from './pages/Playground';
+import { Docs } from './pages/Docs';
 
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<NavView>('landing');
@@ -51,87 +42,13 @@ export const App: React.FC = () => {
         )}
 
         {/* VIEW 2: WASM PLAYGROUND */}
-        {activeView === 'playground' && <Playground />}
+        {activeView === 'playground' && (
+          <Playground />
+        )}
 
-        {/* VIEW 3: ARCHITECTURE DOCS PREVIEW (v0.8.4 Foundations) */}
+        {/* VIEW 3: ARCHITECTURE DOCS */}
         {activeView === 'docs' && (
-          <div className="space-y-8">
-            <CommandHeader
-              eyebrow="SPECIFICATION & RULES"
-              title="Architecture Documentation Hub"
-              description="Declarative rule schemas, layer definitions, cycle prevention, and CI/CD workflow presets."
-            />
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <HairlineCard padding="md">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2">
-                    <Code2 className="w-5 h-5 text-[#FF6B35]" />
-                    <h3 className="font-display text-lg font-bold text-[#F1F5F9]">
-                      Clean Architecture Preset
-                    </h3>
-                  </div>
-                  <p className="font-sans text-sm text-[#94A3B8]">
-                    Standard Clean Architecture configuration with domain, application,
-                    infrastructure, and presentation layers.
-                  </p>
-                  <TerminalGutter
-                    title="archon.config.json"
-                    language="json"
-                    code={`{
-  "$schema": "https://archon.dev/schema.v1.json",
-  "layers": [
-    { "name": "domain", "match": "**/domain/**" },
-    { "name": "application", "match": "**/application/**" },
-    { "name": "infrastructure", "match": "**/infrastructure/**" },
-    { "name": "presentation", "match": "**/presentation/**" }
-  ],
-  "rules": [
-    { "from": "domain", "deny": ["application", "infrastructure", "presentation"] },
-    { "from": "application", "deny": ["infrastructure", "presentation"] },
-    { "from": "infrastructure", "deny": ["presentation"] }
-  ]
-}`}
-                    maxHeight="260px"
-                  />
-                </div>
-              </HairlineCard>
-
-              <HairlineCard padding="md">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2">
-                    <GitBranch className="w-5 h-5 text-[#00E599]" />
-                    <h3 className="font-display text-lg font-bold text-[#F1F5F9]">
-                      GitHub Action PR Workflow
-                    </h3>
-                  </div>
-                  <p className="font-sans text-sm text-[#94A3B8]">
-                    Automated pull request diff evaluation and sticky comment reporting with
-                    workflow annotations.
-                  </p>
-                  <TerminalGutter
-                    title=".github/workflows/archon.yml"
-                    language="yaml"
-                    code={`name: Archon Architecture Guard
-on: [push, pull_request]
-
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: WantedChip/archon@v1
-        with:
-          config_path: "archon.config.json"
-          strict: true
-          annotations: true
-          pr_comment: true`}
-                    maxHeight="260px"
-                  />
-                </div>
-              </HairlineCard>
-            </div>
-          </div>
+          <Docs onNavigatePlayground={() => setActiveView('playground')} />
         )}
       </main>
 
@@ -213,6 +130,13 @@ jobs:
             <span>ARCHON AST SENTINEL • MIT OR Apache-2.0 Dual License</span>
           </div>
           <div className="flex items-center gap-4">
+            <button
+              onClick={() => setActiveView('docs')}
+              className="text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer"
+            >
+              Documentation
+            </button>
+            <span>•</span>
             <span className="tabular-nums">Copyright &copy; 2026 WantedChip</span>
             <span>•</span>
             <span className="text-[#00E599] flex items-center gap-1">
