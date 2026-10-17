@@ -352,6 +352,16 @@ impl LanguageServer for ArchonLanguageServer {
 
         self.publish_diagnostics_all(None).await;
     }
+
+    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let state = self.state.read().await;
+        let actions = crate::code_actions::CodeActionProvider::provide_actions(&params, &state);
+        if actions.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(actions))
+        }
+    }
 }
 
 /// Helper function to create a new LSP service and server state.

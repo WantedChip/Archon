@@ -531,6 +531,7 @@ impl SuppressionTable {
                     self.suppression_violations.push(violation);
                 }
 
+                let is_standalone_comment = prefix.trim().is_empty();
                 let suppression = Suppression {
                     file: norm_file.clone(),
                     comment_line: line_num,
@@ -547,7 +548,13 @@ impl SuppressionTable {
                     justification,
                 };
 
-                self.add_suppression(suppression);
+                self.add_suppression(suppression.clone());
+                if is_standalone_comment && kind == DirectiveKind::Line {
+                    self.line_suppressions
+                        .entry((norm_file.clone(), line_num + 1))
+                        .or_default()
+                        .push(suppression);
+                }
             }
         }
     }
