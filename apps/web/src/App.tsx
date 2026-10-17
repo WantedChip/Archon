@@ -3,9 +3,6 @@ import {
   Shield,
   Terminal,
   Zap,
-  Cpu,
-  Layers,
-  ArrowRight,
   GitBranch,
   AlertTriangle,
   Code2,
@@ -16,14 +13,13 @@ import {
   TacticalButton,
   TelemetryBadge,
   HairlineCard,
-  MonospaceTabs,
   CommandHeader,
   TerminalGutter,
 } from './components/ui';
+import { Landing } from './pages/Landing';
 
 export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<NavView>('landing');
-  const [activeTerminalTab, setActiveTerminalTab] = useState('cli');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   // Global keyboard shortcut listener for ⌘K / Ctrl+K
@@ -41,67 +37,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const terminalTabs = [
-    { id: 'cli', label: 'CLI Output', icon: <Terminal className="w-3.5 h-3.5" /> },
-    { id: 'graph', label: 'Petgraph IR', icon: <GitBranch className="w-3.5 h-3.5" /> },
-    { id: 'diff', label: 'AST Diff', icon: <Layers className="w-3.5 h-3.5" /> },
-  ];
-
-  const cliOutputSnippet = `$ archon check --format text --strict
-[ARCHON] Initializing polyglot AST scanner (TypeScript, Python, Go, Rust)...
-[ARCHON] Content-hashed incremental cache: 412 / 412 files matched (0.002s)
-[ARCHON] Building Petgraph directed dependency graph: 1,842 nodes, 4,912 edges
-[ARCHON] Evaluating layer boundaries (Clean Architecture v1)...
-
-✔ packages/core/domain/user.ts: allowed
-✔ packages/core/application/user_service.ts: allowed
-✖ packages/core/domain/order.ts:14:1
-  Illegal boundary breach: 'domain' cannot import from 'infrastructure'
-  Target: packages/core/infrastructure/postgres.ts
-  Fix: Inject repository interface via domain/ports/order_repo.ts
-
-[ARCHON] Running Tarjan Strongly Connected Components cycle engine...
-✔ No circular dependency loops detected across 1,842 vertices.
-
-[SUMMARY] 412 files scanned | 1 violation found | 0 cycles | Duration: 122.4ms
-[STATUS] FAILED (Strict enforcement active)`;
-
-  const petgraphIrSnippet = `// Archon Petgraph Directed Graph Snapshot (JSON / DOT)
-digraph ArchonArchitecture {
-  graph [bgcolor="#060709" fontname="Space Grotesk" rankdir="TB"];
-  node [shape="box" style="filled" fillcolor="#0E1015" color="#1E222D" fontcolor="#F1F5F9" fontname="JetBrains Mono"];
-  edge [color="#2D3445" fontcolor="#64748B" fontname="JetBrains Mono" fontsize="10"];
-
-  subgraph cluster_presentation {
-    label = "Layer: Presentation / API";
-    color = "#1E222D";
-    "apps/web/App.tsx";
-    "crates/archon-cli/main.rs";
-  }
-
-  subgraph cluster_domain {
-    label = "Layer: Domain (Pure Core)";
-    color = "#FF6B35";
-    "domain::entities::user";
-    "domain::entities::order";
-  }
-
-  subgraph cluster_infra {
-    label = "Layer: Infrastructure";
-    color = "#1E222D";
-    "infra::db::postgres";
-  }
-
-  "domain::entities::order" -> "infra::db::postgres" [color="#FF4D4D" label="✖ FORBIDDEN" penwidth=2];
-}`;
-
-  const astDiffSnippet = `// AST Import Extraction (Zero-Libc In-Memory Parser)
-+ import { PostgresPool } from '../infrastructure/postgres';
-  // ^^^ [Rule: layer-boundaries] Domain entity must remain infrastructure-agnostic.
-  // Remediation Action:
-  // - In-Editor QuickFix: Reroute to public facade interface
-  // - Inline Ignore Pragma: // archon-ignore-line [layer-boundaries]: legacy migration`;
-
   return (
     <div className="min-h-screen flex flex-col bg-[#08090C] text-[#F1F5F9]">
       <Navbar
@@ -113,190 +48,10 @@ digraph ArchonArchitecture {
       <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
         {/* VIEW 1: LANDING OVERVIEW */}
         {activeView === 'landing' && (
-          <div className="space-y-12">
-            {/* Asymmetric Command Deck Hero */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Left Column: Mechanical Value Proposition */}
-              <div className="lg:col-span-6 space-y-6">
-                <div className="flex flex-wrap items-center gap-2">
-                  <TelemetryBadge status="info" size="xs" label="RUST 2021 + WEBASSEMBLY" />
-                  <TelemetryBadge status="success" size="xs" dot label="SUB-150ms COLD SCAN" />
-                  <TelemetryBadge status="neutral" size="xs" label="ZERO FALSE POSITIVES" />
-                </div>
-
-                <div className="space-y-3">
-                  <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-[#F1F5F9] leading-[1.1]">
-                    Architectural sentinel for{' '}
-                    <span className="text-[#FF6B35]">polyglot codebases.</span>
-                  </h1>
-                  <p className="font-sans text-base sm:text-lg text-[#94A3B8] leading-relaxed max-w-xl">
-                    Deterministic layer boundary enforcement, Tarjan circular dependency detection,
-                    and symbol blast-radius impact analysis. Sub-150ms scans for 100k+ LOC monorepos.
-                  </p>
-                </div>
-
-                {/* Tactical Action Anchors */}
-                <div className="flex flex-wrap items-center gap-3 pt-2">
-                  <TacticalButton
-                    variant="primary"
-                    size="lg"
-                    icon={<Zap className="w-4 h-4" />}
-                    onClick={() => setActiveView('playground')}
-                  >
-                    Open WASM Playground
-                  </TacticalButton>
-                  <TacticalButton
-                    variant="secondary"
-                    size="lg"
-                    icon={<ArrowRight className="w-4 h-4" />}
-                    onClick={() => setActiveView('docs')}
-                  >
-                    Architecture Docs
-                  </TacticalButton>
-                </div>
-
-                {/* Instant Install Snippet */}
-                <div className="pt-2">
-                  <div className="p-3 bg-[#060709] border border-[#1E222D] rounded-[6px] shadow-tactile flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-mono text-xs text-[#94A3B8] overflow-x-auto">
-                      <span className="text-[#FF6B35] font-bold">$</span>
-                      <code className="text-[#F1F5F9]">
-                        cargo install archon-cli --locked
-                      </code>
-                    </div>
-                    <span className="text-[10px] font-mono text-[#64748B] uppercase shrink-0 px-1.5 py-0.5 rounded-[2px] bg-[#151821] border border-[#1E222D]">
-                      CLI v0.8.1
-                    </span>
-                  </div>
-                </div>
-
-                {/* Key Spec Grid */}
-                <div className="grid grid-cols-3 gap-3 pt-2">
-                  <div className="p-3 bg-[#0E1015] border border-[#1E222D] rounded-[6px]">
-                    <div className="font-mono text-xs text-[#64748B]">LATENCY</div>
-                    <div className="font-display text-xl font-bold text-[#00E599]">&lt;150ms</div>
-                    <div className="font-sans text-[11px] text-[#94A3B8]">100k LOC scan</div>
-                  </div>
-                  <div className="p-3 bg-[#0E1015] border border-[#1E222D] rounded-[6px]">
-                    <div className="font-mono text-xs text-[#64748B]">PARSERS</div>
-                    <div className="font-display text-xl font-bold text-[#F1F5F9]">Polyglot</div>
-                    <div className="font-sans text-[11px] text-[#94A3B8]">TS, Py, Go, Rust</div>
-                  </div>
-                  <div className="p-3 bg-[#0E1015] border border-[#1E222D] rounded-[6px]">
-                    <div className="font-mono text-xs text-[#64748B]">WASM CORE</div>
-                    <div className="font-display text-xl font-bold text-[#38BDF8]">403 KB</div>
-                    <div className="font-sans text-[11px] text-[#94A3B8]">gzipped zero-libc</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Column: Live Terminal & HUD Telemetry */}
-              <div className="lg:col-span-6 space-y-3">
-                <div className="flex items-center justify-between">
-                  <MonospaceTabs
-                    tabs={terminalTabs}
-                    activeTab={activeTerminalTab}
-                    onChange={setActiveTerminalTab}
-                    variant="pill"
-                  />
-                  <TelemetryBadge status="success" size="xs" label="CACHE HIT 100%" />
-                </div>
-
-                {activeTerminalTab === 'cli' && (
-                  <TerminalGutter
-                    title="archon check --strict"
-                    language="bash"
-                    code={cliOutputSnippet}
-                    maxHeight="420px"
-                  />
-                )}
-                {activeTerminalTab === 'graph' && (
-                  <TerminalGutter
-                    title="petgraph::stable_graph (IR)"
-                    language="dot"
-                    code={petgraphIrSnippet}
-                    maxHeight="420px"
-                  />
-                )}
-                {activeTerminalTab === 'diff' && (
-                  <TerminalGutter
-                    title="ast-guided boundary inspection"
-                    language="typescript"
-                    code={astDiffSnippet}
-                    maxHeight="420px"
-                  />
-                )}
-              </div>
-            </section>
-
-            {/* Architecture Pillar Grid */}
-            <section className="space-y-6 pt-8 border-t border-[#1E222D]">
-              <CommandHeader
-                eyebrow="ENGINEERING FOUNDATION"
-                title="Strict Architectural Governance"
-                description="Designed specifically for complex monorepos, multi-tier microservices, and Clean Architecture standards."
-              />
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <HairlineCard interactive padding="md" glow="ember">
-                  <div className="space-y-3">
-                    <div className="w-8 h-8 rounded-[4px] bg-[#151821] border border-[#2D3445] flex items-center justify-center text-[#FF6B35]">
-                      <Layers className="w-4 h-4" />
-                    </div>
-                    <h3 className="font-display text-lg font-semibold text-[#F1F5F9]">
-                      Layer Boundary Evaluator
-                    </h3>
-                    <p className="font-sans text-sm text-[#94A3B8] leading-relaxed">
-                      Enforce directional dependency matrices between Domain, Application,
-                      Infrastructure, and UI layers. Zero illicit leakage.
-                    </p>
-                    <div className="pt-2 font-mono text-xs text-[#FF6B35] flex items-center gap-1">
-                      <span>archon.config.json</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </div>
-                  </div>
-                </HairlineCard>
-
-                <HairlineCard interactive padding="md" glow="emerald">
-                  <div className="space-y-3">
-                    <div className="w-8 h-8 rounded-[4px] bg-[#151821] border border-[#2D3445] flex items-center justify-center text-[#00E599]">
-                      <GitBranch className="w-4 h-4" />
-                    </div>
-                    <h3 className="font-display text-lg font-semibold text-[#F1F5F9]">
-                      Tarjan SCC Cycle Engine
-                    </h3>
-                    <p className="font-sans text-sm text-[#94A3B8] leading-relaxed">
-                      Linear-time strongly connected component analysis flags cyclic dependency loops
-                      with pinpoint decoupling suggestions.
-                    </p>
-                    <div className="pt-2 font-mono text-xs text-[#00E599] flex items-center gap-1">
-                      <span>Tarjan SCC O(V+E)</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </div>
-                  </div>
-                </HairlineCard>
-
-                <HairlineCard interactive padding="md">
-                  <div className="space-y-3">
-                    <div className="w-8 h-8 rounded-[4px] bg-[#151821] border border-[#2D3445] flex items-center justify-center text-[#38BDF8]">
-                      <Cpu className="w-4 h-4" />
-                    </div>
-                    <h3 className="font-display text-lg font-semibold text-[#F1F5F9]">
-                      WASM & In-Browser Execution
-                    </h3>
-                    <p className="font-sans text-sm text-[#94A3B8] leading-relaxed">
-                      Zero-libc WebAssembly compilation brings the full Petgraph rule evaluator and
-                      polyglot parser into the browser sandbox.
-                    </p>
-                    <div className="pt-2 font-mono text-xs text-[#38BDF8] flex items-center gap-1">
-                      <span>archon-wasm</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </div>
-                  </div>
-                </HairlineCard>
-              </div>
-            </section>
-          </div>
+          <Landing
+            onLaunchPlayground={() => setActiveView('playground')}
+            onOpenDocs={() => setActiveView('docs')}
+          />
         )}
 
         {/* VIEW 2: WASM PLAYGROUND PREVIEW (v0.8.3 Foundations) */}

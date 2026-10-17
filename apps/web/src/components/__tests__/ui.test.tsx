@@ -219,8 +219,8 @@ describe('Kinetic Obsidian UI Primitives', () => {
     it('renders the complete Kinetic Obsidian web application shell', () => {
       render(<App />);
       expect(screen.getByText('ARCHON')).toBeInTheDocument();
-      expect(screen.getByText(/Architectural sentinel for/i)).toBeInTheDocument();
-      expect(screen.getByText('Open WASM Playground')).toBeInTheDocument();
+      expect(screen.getByText(/Architectural Guardrails at the Speed of Rust/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Launch Web Playground').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Architecture Docs').length).toBeGreaterThan(0);
       expect(screen.getByText('ARCHON AST SENTINEL • MIT OR Apache-2.0 Dual License')).toBeInTheDocument();
     });
