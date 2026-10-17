@@ -1,0 +1,35 @@
+{
+  "$schema": "https://archon.dev/schema.json",
+  "version": "1",
+  "root": ".",
+  "ignore": ["**/node_modules/**", "**/dist/**", "**/target/**"],
+  "layers": [
+    { "name": "domain", "path": "src/domain/**" },
+    { "name": "application", "path": "src/application/**" },
+    { "name": "infrastructure", "path": "src/infrastructure/**" },
+    { "name": "presentation", "path": "src/presentation/**" }
+  ],
+  "rules": [
+    { "from": "domain", "deny": ["application", "infrastructure", "presentation"] },
+    { "from": "application", "deny": ["infrastructure", "presentation"] },
+    { "from": "infrastructure", "deny": ["presentation"] }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error",
+    "max_depth": 10,
+    "ignore_type_only": true
+  },
+  "public_api": {
+    "enabled": true,
+    "severity": "error",
+    "entry_points": ["src/index.ts"],
+    "enforce_layer_facades": true
+  },
+  "baseline": {
+    "enabled": true,
+    "path": "archon.todo.json",
+    "fail_on_untracked": true
+  },
+  "require_ignore_reason": true
+}

@@ -1,0 +1,18 @@
+version: "1"
+root: "."
+ignore:
+  - "**/node_modules/**"
+  - "**/target/**"
+layers:
+  - name: "core"
+    path: "packages/core/**"
+  - name: "api"
+    path: "packages/api/**"
+rules:
+  - from: "core"
+    deny: ["api"]
+cycles:
+  enabled: true
+  severity: "warn"
+public_api:
+  enabled: false

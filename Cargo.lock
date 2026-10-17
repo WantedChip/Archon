@@ -154,6 +154,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "archon-fuzz"
+version = "0.1.0"
+dependencies = [
+ "archon-core",
+ "archon-parser",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

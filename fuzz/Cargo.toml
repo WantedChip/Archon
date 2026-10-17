@@ -1,0 +1,56 @@
+[package]
+name = "archon-fuzz"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Fuzz testing harness and exhaustion stress suites for Archon AST extractors and configuration schemas"
+default-run = "fuzz_runner"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+archon-core = { path = "../crates/archon-core" }
+archon-parser = { path = "../crates/archon-parser" }
+serde_json = { workspace = true }
+serde = { workspace = true }
+rayon = { workspace = true }
+
+[dev-dependencies]
+archon-core = { path = "../crates/archon-core" }
+archon-parser = { path = "../crates/archon-parser" }
+
+[[bin]]
+name = "fuzz_runner"
+path = "src/main.rs"
+
+[[bin]]
+name = "fuzz_config"
+path = "fuzz_targets/fuzz_config.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_parser_ts"
+path = "fuzz_targets/fuzz_parser_ts.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_parser_py"
+path = "fuzz_targets/fuzz_parser_py.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_parser_go"
+path = "fuzz_targets/fuzz_parser_go.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_parser_rust"
+path = "fuzz_targets/fuzz_parser_rust.rs"
+test = false
+doc = false

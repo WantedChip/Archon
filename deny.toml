@@ -1,0 +1,115 @@
+# Archon Dependency Security and Licensing Policy
+# Configured for cargo-deny (https://github.com/EmbarkStudios/cargo-deny)
+
+[graph]
+# Verify dependencies for primary release targets and WebAssembly
+targets = [
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "x86_64-pc-windows-msvc" },
+    { triple = "aarch64-apple-darwin" },
+    { triple = "aarch64-pc-windows-msvc" },
+    { triple = "wasm32-unknown-unknown" },
+]
+all-features = true
+
+# ==============================================================================
+# Security Advisories & Vulnerability Audits
+# ==============================================================================
+[advisories]
+# RustSec advisory database rules
+vulnerability = "deny"
+unmaintained = "warn"
+unsound = "deny"
+yanked = "warn"
+notice = "warn"
+
+# Whitelisted advisory IDs with documented architectural justification
+ignore = [
+    # RUSTSEC-2025-0141: bincode 1.3.3 is feature-complete and stable; development ceased upstream.
+    "RUSTSEC-2025-0141",
+    # RUSTSEC-2024-0449: unsafe-libyaml archived upstream; used transitively by serde_yaml for config loading.
+    "RUSTSEC-2024-0449",
+]
+
+# ==============================================================================
+# Software Licensing Policies
+# ==============================================================================
+[licenses]
+# Disallow crates with unknown or missing licenses
+unlicensed = "deny"
+
+# Approved permissive open source licenses
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "MPL-2.0",
+    "Zlib",
+    "MIT-0",
+    "BSD-2-Clause",
+]
+
+# Confidence threshold for automated license detection
+confidence-threshold = 0.8
+
+# Clarifications for complex dual/compound license expressions
+[[licenses.clarify]]
+name = "unicode-ident"
+expression = "(MIT OR Apache-2.0) AND Unicode-3.0"
+license-files = [
+    { path = "LICENSE-UNICODE", hash = 0x0 }
+]
+
+[licenses.private]
+# Archon workspace crates are private or published intentionally
+ignore = false
+registries = []
+
+# ==============================================================================
+# Crate Bans & Duplicate Version Policies
+# ==============================================================================
+[bans]
+# Warn or deny on multiple versions of the same crate in the dependency tree
+multiple-versions = "warn"
+# Forbid wildcard dependencies in any crate
+wildcards = "deny"
+highlight = "all"
+
+# Explicitly banned crates to prevent legacy or unsafe patterns
+deny = [
+    { name = "openssl", reason = "Archon avoids native C OpenSSL linkages" },
+    { name = "net2", reason = "Deprecated; superseded by socket2" },
+    { name = "failure", reason = "Deprecated; superseded by thiserror and anyhow" },
+    { name = "ansi_term", reason = "Unmaintained; superseded by colored and anstyle" },
+]
+
+# Documented duplicate crate exceptions arising from transitive dependencies
+skip = [
+    { name = "base64", version = "=0.22.1" },
+    { name = "base64", version = "=0.23.1" },
+    { name = "bitflags", version = "=1.3.2" },
+    { name = "bitflags", version = "=2.13.2" },
+    { name = "getrandom", version = "=0.3.4" },
+    { name = "getrandom", version = "=0.4.3" },
+    { name = "hashbrown", version = "=0.14.5" },
+    { name = "hashbrown", version = "=0.15.5" },
+    { name = "hashbrown", version = "=0.17.1" },
+    { name = "r-efi", version = "=5.3.0" },
+    { name = "r-efi", version = "=6.0.0" },
+    { name = "syn", version = "=2.0.119" },
+    { name = "syn", version = "=3.0.8" },
+    { name = "tower", version = "=0.4.13" },
+    { name = "tower", version = "=0.5.3" },
+]
+
+# ==============================================================================
+# Source Registries
+# ==============================================================================
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
