@@ -3,7 +3,7 @@
 //! Generates compliant Static Analysis Results Interchange Format (SARIF) v2.1.0 JSON payloads
 //! according to the OASIS standard specification.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use archon_core::config::RuleSeverity;
 use serde_json::{json, Value};
@@ -27,10 +27,21 @@ impl ReportFormatter for SarifFormatter {
 
         // 1. Ingest configured architectural rules
         for r in &context.config.rules {
-            let id = r
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{}-to-{}", r.from, r.deny.join("-")));
+            let id = r.name.clone().unwrap_or_else(|| {
+                if !r.deny.is_empty() {
+                    format!("{}-to-{}", r.from, r.deny.join("-"))
+                } else if !r.allow.is_empty() {
+                    format!("{}-allow-{}", r.from, r.allow.join("-"))
+                } else if let Some(ref to) = r.to {
+                    let mode = r
+                        .mode
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| "deny".to_string());
+                    format!("{}-{mode}-{to}", r.from)
+                } else {
+                    format!("{}-rule", r.from)
+                }
+            });
             let name = r.name.clone().unwrap_or_else(|| id.clone());
             let level = match r.severity {
                 RuleSeverity::Error => "error",
@@ -75,8 +86,12 @@ impl ReportFormatter for SarifFormatter {
             );
         }
 
-        // 3. Ingest public API rule if enabled
-        if context.config.public_api.enabled {
+        // 3. Ingest public API rule if enabled (including facade enforcement)
+        let public_api_active = context.config.public_api.severity != RuleSeverity::Off
+            && (context.config.public_api.enabled
+                || context.config.public_api.enforce_layer_facades
+                || context.config.layers.iter().any(|l| l.facade.is_some()));
+        if public_api_active {
             let level = match context.config.public_api.severity {
                 RuleSeverity::Error => "error",
                 RuleSeverity::Warn => "warning",
@@ -112,12 +127,16 @@ impl ReportFormatter for SarifFormatter {
         );
 
         // 5. Ingest any remaining rule IDs from violations
-        let mut seen_rule_ids = BTreeSet::new();
         let mut results = Vec::new();
 
         for v in context.violations {
             let rule_id = v.rule_name().unwrap_or("boundary-rule").to_string();
-            seen_rule_ids.insert(rule_id.clone());
+            let level = match v.severity() {
+                RuleSeverity::Error => "error",
+                RuleSeverity::Warn => "warning",
+                RuleSeverity::Info => "note",
+                RuleSeverity::Off => "none",
+            };
 
             if !rules_map.contains_key(&rule_id) {
                 rules_map.insert(
@@ -128,25 +147,24 @@ impl ReportFormatter for SarifFormatter {
                         "shortDescription": { "text": format!("Archon rule '{rule_id}'") },
                         "helpUri": "https://github.com/WantedChip/archon#rules",
                         "defaultConfiguration": {
-                            "level": "error"
+                            "level": level
                         }
                     }),
                 );
             }
-
-            let level = match v.severity() {
-                RuleSeverity::Error => "error",
-                RuleSeverity::Warn => "warning",
-                RuleSeverity::Info => "note",
-                RuleSeverity::Off => "none",
-            };
 
             let file_uri = normalize_sarif_uri(v.file_path());
             let line = v.line().unwrap_or(1);
             let col = v.column().unwrap_or(1);
 
             let (end_line, end_col) = if let Some(span) = v.span() {
-                (span.end.line.max(line), span.end.column.max(col + 1))
+                let el = span.end.line.max(line);
+                let ec = if el == line {
+                    span.end.column.max(col + 1)
+                } else {
+                    span.end.column.max(1)
+                };
+                (el, ec)
             } else {
                 (line, col + 4)
             };

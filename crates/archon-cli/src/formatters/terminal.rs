@@ -18,7 +18,7 @@ use std::time::Duration;
 use archon_core::config::RuleSeverity;
 use archon_core::rules::Violation;
 
-use super::{ReportContext, ReportFormatter};
+use super::{clamp_to_char_boundary, visual_indent_width, ReportContext, ReportFormatter};
 
 /// Terminal color emission mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -209,9 +209,9 @@ fn format_violation_card(
             source_line
         ));
 
-        // Compute squiggle start and width
+        // Compute squiggle start and width safely on UTF-8 char boundaries
         let col_0 = col.saturating_sub(1);
-        let indent = " ".repeat(col_0.min(source_line.len()));
+        let indent = " ".repeat(visual_indent_width(source_line, col_0));
         let width = compute_squiggle_width(violation, source_line, col_0);
         let squiggles = "^".repeat(width.max(1));
         let squiggles_styled = match violation.severity() {
@@ -296,9 +296,17 @@ fn compute_squiggle_width(violation: &Violation, line_str: &str, col_0: usize) -
     // 1. If explicit span exists and is single-line, use span width
     if let Some(span) = violation.span() {
         if span.start.line == span.end.line && span.end.column > span.start.column {
-            return span.end.column - span.start.column;
+            let start_b = clamp_to_char_boundary(line_str, span.start.column.saturating_sub(1));
+            let end_b = clamp_to_char_boundary(line_str, span.end.column.saturating_sub(1));
+            if end_b > start_b {
+                return line_str[start_b..end_b].chars().count().max(1);
+            }
+            return (span.end.column - span.start.column).max(1);
         }
     }
+
+    let safe_col = clamp_to_char_boundary(line_str, col_0);
+    let remainder = &line_str[safe_col..];
 
     // 2. If target symbol name is known and appears in line, use symbol length
     let target_sym = match violation {
@@ -307,8 +315,8 @@ fn compute_squiggle_width(violation: &Violation, line_str: &str, col_0: usize) -
         _ => None,
     };
     if let Some(sym) = target_sym {
-        if line_str[col_0.min(line_str.len())..].contains(sym) {
-            return sym.len();
+        if remainder.contains(sym) {
+            return sym.chars().count().max(1);
         }
     }
 
@@ -319,14 +327,12 @@ fn compute_squiggle_width(violation: &Violation, line_str: &str, col_0: usize) -
         _ => None,
     };
     if let Some(tf) = target_file {
-        if let Some(pos) = line_str[col_0.min(line_str.len())..].find(tf) {
-            let _ = pos;
-            return tf.len();
+        if remainder.contains(tf) {
+            return tf.chars().count().max(1);
         }
     }
 
     // 4. Fallback to word width or 4 characters
-    let remainder = &line_str[col_0.min(line_str.len())..];
     let word_len = remainder
         .chars()
         .take_while(|c| !c.is_whitespace() && *c != ';' && *c != ',' && *c != '(' && *c != '{')
@@ -539,5 +545,55 @@ impl Theme {
         } else {
             text.to_string()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archon_core::rules::BoundaryViolation;
+    use archon_core::types::{Position, Span};
+
+    #[test]
+    fn test_utf8_squiggle_and_indent_no_panic() {
+        let lines = [
+            "const msg = \"日本語テスト\"; import { x } from './infra';",
+            "const café = 'résumé'; import { y } from './infra';",
+            "const rocket = \"🚀🔥✨\"; import { z } from './infra';",
+        ];
+
+        let v: Violation = BoundaryViolation::new(
+            "domain",
+            "infra",
+            "src/domain/utf8.ts",
+            RuleSeverity::Error,
+            "Denied",
+        )
+        .with_target_symbol("日本語")
+        .into();
+
+        for line in lines {
+            for col_0 in 0..=line.len() + 2 {
+                let _ = visual_indent_width(line, col_0);
+                let w = compute_squiggle_width(&v, line, col_0);
+                assert!(w >= 1);
+            }
+        }
+
+        // Visual indent counts characters, not UTF-8 bytes
+        let emoji_line = "🚀x";
+        assert_eq!(visual_indent_width(emoji_line, 4), 1);
+        assert_eq!(visual_indent_width(emoji_line, 2), 0); // clamped inside emoji
+
+        let v_span: Violation = BoundaryViolation::new(
+            "domain",
+            "infra",
+            "src/domain/utf8.ts",
+            RuleSeverity::Error,
+            "Denied",
+        )
+        .with_span(Span::new(Position::new(1, 2, 1), Position::new(1, 5, 4)))
+        .into();
+        assert!(compute_squiggle_width(&v_span, emoji_line, 1) >= 1);
     }
 }

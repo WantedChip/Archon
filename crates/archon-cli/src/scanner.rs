@@ -63,7 +63,10 @@ pub fn discover_source_files(
             .unwrap_or("")
             .to_lowercase();
         if is_supported_extension(&ext) {
-            let rel_path = root.file_name().unwrap().to_string_lossy().to_string();
+            let rel_path = root
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| root.to_string_lossy().replace('\\', "/"));
             return Ok(vec![DiscoveredFile {
                 abs_path: root.to_path_buf(),
                 rel_path,
@@ -103,7 +106,6 @@ pub fn discover_source_files(
                     | ".venv"
                     | "venv"
                     | ".git"
-                    | ".agents"
                     | ".archon"
             ) {
                 return false;
@@ -193,11 +195,7 @@ pub fn scan_and_build_graph(
         Parsed {
             rel_path: String,
             entities: Vec<archon_core::types::EntityNode>,
-            deps_for_builder: Vec<(
-                String,
-                archon_core::types::DependencyKind,
-                Option<archon_core::types::Span>,
-            )>,
+            deps_for_builder: Vec<(String, archon_core::graph::GraphEdge)>,
             deps_for_cache: Vec<(archon_core::types::DependencyEdge, String)>,
             suppressions: archon_core::rules::SuppressionTable,
             content_hash: u64,
@@ -245,7 +243,7 @@ pub fn scan_and_build_graph(
             // Parse file suppressions in parallel only if comment pragma is present
             let mut suppressions =
                 archon_core::rules::SuppressionTable::new(config.require_ignore_reason);
-            if content.contains("archon-ignore") {
+            if content.contains("archon-ignore") || content.contains("archon_ignore") {
                 suppressions.parse_file(&file.rel_path, content);
             }
 
@@ -300,7 +298,14 @@ pub fn scan_and_build_graph(
                     Err(_) => dep.target.clone(),
                 };
 
-                deps_for_builder.push((resolved_target.clone(), dep.kind, Some(dep.span)));
+                let mut graph_edge = archon_core::graph::GraphEdge::from(&dep.edge);
+                if graph_edge.call_sites.is_empty() {
+                    graph_edge = graph_edge.with_call_site(dep.span);
+                }
+                if dep.is_reexport {
+                    graph_edge = graph_edge.with_reexport(true);
+                }
+                deps_for_builder.push((resolved_target.clone(), graph_edge));
                 deps_for_cache.push((dep.edge.clone(), resolved_target));
             }
 
@@ -362,6 +367,7 @@ pub fn scan_and_build_graph(
                 if !suppressions.is_empty() {
                     engine.register_suppressions(suppressions);
                 }
+                register_python_all_exports(&mut engine, &entry.path, &entry.entities);
                 if let Some(ref mut cache) = cache_engine {
                     cache.record_hit();
                 }
@@ -380,6 +386,7 @@ pub fn scan_and_build_graph(
                 if !suppressions.is_empty() {
                     engine.register_suppressions(suppressions);
                 }
+                register_python_all_exports(&mut engine, &rel_path, &entities);
                 if let Some(ref mut cache) = cache_engine {
                     cache.record_miss();
                     cache.insert(
@@ -392,16 +399,26 @@ pub fn scan_and_build_graph(
                     );
                 }
                 builder
-                    .ingest_file(&rel_path, &entities, &deps_for_builder, None)
+                    .ingest_file_edges(&rel_path, &entities, &deps_for_builder, None)
                     .with_context(|| format!("Failed to ingest '{rel_path}' into graph"))?;
             }
             ProcessedFile::Skipped => {}
         }
     }
 
-    let cache_stats = if let Some(ref cache) = cache_engine {
+    let discovered_files: Vec<String> = files.into_iter().map(|f| f.rel_path).collect();
+
+    let cache_stats = if let Some(ref mut cache) = cache_engine {
+        let valid_paths: std::collections::HashSet<String> =
+            discovered_files.iter().cloned().collect();
+        let pruned = cache.retain_paths(&valid_paths);
+        if pruned > 0 {
+            tracing::debug!("Pruned {pruned} stale entry/entries from incremental cache");
+        }
         let stats = cache.stats();
-        let _ = cache.save_to_disk();
+        if let Err(e) = cache.save_to_disk() {
+            tracing::warn!("Failed to persist incremental cache to disk: {e}");
+        }
         Some(stats)
     } else {
         None
@@ -410,12 +427,37 @@ pub fn scan_and_build_graph(
     let mut graph = builder.build();
     engine.assign_layers(&mut graph);
 
-    let discovered_files = files.into_iter().map(|f| f.rel_path).collect();
-
     Ok(ScanResult {
         graph,
         engine,
         discovered_files,
         cache_stats,
     })
+}
+
+/// Registers Python `__all__` export lists extracted by the parser with `PublicApiChecker`.
+fn register_python_all_exports(
+    engine: &mut RuleEngine,
+    rel_path: &str,
+    entities: &[archon_core::types::EntityNode],
+) {
+    if !(rel_path.ends_with(".py") || rel_path.ends_with(".pyi")) {
+        return;
+    }
+    for entity in entities {
+        if entity.name == "__all__" {
+            if let Some(exports_csv) = entity.metadata.get("exports") {
+                let symbols: Vec<&str> = exports_csv
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !symbols.is_empty() {
+                    engine
+                        .checker_mut()
+                        .register_exported_symbols(rel_path, symbols);
+                }
+            }
+        }
+    }
 }

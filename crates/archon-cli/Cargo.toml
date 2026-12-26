@@ -27,7 +27,6 @@ serde_json.workspace = true
 globset.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-memmap2.workspace = true
 rayon.workspace = true
 ignore.workspace = true
 

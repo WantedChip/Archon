@@ -26,9 +26,15 @@ pub fn run(
             }
         }
     } else {
-        match ArchonConfig::discover(root) {
-            Ok((c, _)) => c,
-            Err(_) => ArchonConfig::default(),
+        match archon_core::config::find_config_file(root) {
+            Some(cfg_path) => match ArchonConfig::from_file(&cfg_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("Error loading config '{}': {e}", cfg_path.display());
+                    return Ok(EXIT_ERROR);
+                }
+            },
+            None => ArchonConfig::default(),
         }
     };
 

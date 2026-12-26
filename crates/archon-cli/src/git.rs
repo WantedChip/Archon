@@ -111,16 +111,33 @@ pub fn get_staged_files(repo_root: &Path) -> Result<Vec<PathBuf>> {
     Ok(parse_git_nul_output(&output.stdout))
 }
 
+/// Validates a Git revision/ref string to prevent option injection and control-character smuggling.
+///
+/// Rejects refs that are empty, start with `'-'`, or contain NUL (`'\0'`) or ASCII control characters.
+pub fn validate_git_ref(base_ref: &str) -> Result<&str> {
+    if base_ref.chars().any(|c| c == '\0' || c.is_ascii_control()) {
+        anyhow::bail!("Invalid git ref: ref must not contain NUL or control characters");
+    }
+
+    let trimmed = base_ref.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Invalid git ref: ref must not be empty");
+    }
+
+    if trimmed.starts_with('-') {
+        anyhow::bail!("Invalid git ref '{trimmed}': ref must not start with '-'");
+    }
+
+    Ok(trimmed)
+}
+
 /// Retrieves list of modified files between current branch/HEAD and `base_ref`.
 ///
-/// Computes changed files using `git diff --name-only -z --relative <base-ref>...HEAD`
+/// Computes changed files using `git diff --name-only -z --relative <base-ref>...HEAD --`
 /// alongside any uncommitted working tree or staged changes. Gracefully handles non-git
 /// environments or empty diffs.
 pub fn get_diff_files(repo_root: &Path, base_ref: &str) -> Result<Vec<PathBuf>> {
-    let base = base_ref.trim();
-    if base.is_empty() {
-        return Ok(Vec::new());
-    }
+    let base = validate_git_ref(base_ref)?;
 
     if !is_git_repository(repo_root) {
         return Ok(Vec::new());
@@ -136,7 +153,7 @@ pub fn get_diff_files(repo_root: &Path, base_ref: &str) -> Result<Vec<PathBuf>> 
     };
 
     let branch_output = match Command::new("git")
-        .args(["diff", "--name-only", "-z", "--relative", &diff_arg])
+        .args(["diff", "--name-only", "-z", "--relative", &diff_arg, "--"])
         .current_dir(repo_root)
         .output()
     {
@@ -153,7 +170,7 @@ pub fn get_diff_files(repo_root: &Path, base_ref: &str) -> Result<Vec<PathBuf>> 
     } else {
         // Fallback: direct diff against base_ref without triple-dot
         let direct_output = Command::new("git")
-            .args(["diff", "--name-only", "-z", "--relative", base])
+            .args(["diff", "--name-only", "-z", "--relative", base, "--"])
             .current_dir(repo_root)
             .output();
 
@@ -219,5 +236,56 @@ pub fn is_violation_in_changed_files(v: &Violation, changed_files: &HashSet<Stri
                     changed_files.contains(&from)
                 }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_git_ref_accepts_valid_refs() {
+        assert_eq!(validate_git_ref("main").unwrap(), "main");
+        assert_eq!(validate_git_ref("  origin/main  ").unwrap(), "origin/main");
+        assert_eq!(validate_git_ref("HEAD~1").unwrap(), "HEAD~1");
+        assert_eq!(validate_git_ref("v1.0.0..HEAD").unwrap(), "v1.0.0..HEAD");
+        assert_eq!(
+            validate_git_ref("feature/my-branch").unwrap(),
+            "feature/my-branch"
+        );
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_dangerous_or_empty_refs() {
+        let invalid_refs = [
+            "",
+            "   ",
+            "--output=/tmp/x",
+            "--ext-diff",
+            "-u",
+            "-",
+            "main\0bad",
+            "main\n--output=/tmp/x",
+            "main\r\n",
+            "main\tref",
+            "main\x7f",
+        ];
+
+        for bad in invalid_refs {
+            assert!(
+                validate_git_ref(bad).is_err(),
+                "expected validate_git_ref({bad:?}) to fail"
+            );
+        }
+    }
+
+    #[test]
+    fn test_get_diff_files_rejects_invalid_ref_before_git() {
+        let root = Path::new(".");
+        assert!(get_diff_files(root, "--output=/tmp/x").is_err());
+        assert!(get_diff_files(root, "--ext-diff").is_err());
+        assert!(get_diff_files(root, "-u").is_err());
+        assert!(get_diff_files(root, "main\0bad").is_err());
+        assert!(get_diff_files(root, "").is_err());
     }
 }

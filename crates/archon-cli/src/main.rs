@@ -125,7 +125,7 @@ mod tests {
             Some(Commands::Baseline {
                 command: cli::BaselineCommands::Record { output, .. },
             }) => {
-                assert_eq!(output, PathBuf::from("custom.json"));
+                assert_eq!(output, Some(PathBuf::from("custom.json")));
             }
             _ => panic!("Expected baseline record"),
         }
@@ -135,7 +135,7 @@ mod tests {
             Some(Commands::Baseline {
                 command: cli::BaselineCommands::Prune { baseline_path, .. },
             }) => {
-                assert_eq!(baseline_path, PathBuf::from("custom.json"));
+                assert_eq!(baseline_path, Some(PathBuf::from("custom.json")));
             }
             _ => panic!("Expected baseline prune"),
         }

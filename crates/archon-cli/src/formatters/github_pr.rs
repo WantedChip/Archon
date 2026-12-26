@@ -17,7 +17,7 @@ use archon_core::config::RuleSeverity;
 use archon_core::rules::Violation;
 use archon_core::types::ImpactReport;
 
-use super::{ReportContext, ReportFormatter};
+use super::{clamp_to_char_boundary, visual_indent_width, ReportContext, ReportFormatter};
 
 /// Formatter generating GitHub PR markdown comments and workflow command annotations.
 #[derive(Debug, Clone, Default)]
@@ -85,9 +85,13 @@ impl ReportFormatter for GithubPrFormatter {
 
         // Baseline information if present
         if let Some(base) = context.baseline_status {
+            let safe_path = base
+                .baseline_path
+                .replace('`', "\\`")
+                .replace(['\r', '\n'], " ");
             out.push_str(&format!(
                 "> ℹ️ **Baseline:** {} legacy violation(s) suppressed via `{}` ({} stale).\n\n",
-                base.baselined_count, base.baseline_path, base.stale_count
+                base.baselined_count, safe_path, base.stale_count
             ));
         }
 
@@ -118,9 +122,11 @@ impl ReportFormatter for GithubPrFormatter {
                     _ => rel_file,
                 };
 
-                let clean_msg = v.message().replace('|', "\\|").replace('\n', " ");
+                let clean_rule = escape_markdown_table_cell(rule_str);
+                let clean_loc = escape_markdown_table_cell(&loc_str);
+                let clean_msg = escape_markdown_table_cell(v.message());
                 out.push_str(&format!(
-                    "| {sev_icon} | `{rule_str}` | `{loc_str}` | {clean_msg} |\n"
+                    "| {sev_icon} | `{clean_rule}` | `{clean_loc}` | {clean_msg} |\n"
                 ));
             }
             out.push('\n');
@@ -144,16 +150,16 @@ impl ReportFormatter for GithubPrFormatter {
                     _ => rel_file.clone(),
                 };
 
-                let summary_title = format!("{icon} [{rule_str}] {loc_str}");
-                let clean_msg = v.message().replace('<', "&lt;").replace('>', "&gt;");
+                let summary_title = escape_html(&format!("{icon} [{rule_str}] {loc_str}"));
+                let clean_msg = escape_html(v.message());
 
                 out.push_str("<details>\n");
                 out.push_str(&format!(
                     "<summary><b>{summary_title}</b> — {clean_msg}</summary>\n\n"
                 ));
 
-                out.push_str(&format!("- **Rule:** `{rule_str}`\n"));
-                out.push_str(&format!("- **File:** `{rel_file}`\n"));
+                out.push_str(&format!("- **Rule:** `{}`\n", escape_html(rule_str)));
+                out.push_str(&format!("- **File:** `{}`\n", escape_html(&rel_file)));
                 if let Some(l) = v.line() {
                     if let Some(c) = v.column() {
                         out.push_str(&format!("- **Location:** Line {l}, Column {c}\n"));
@@ -161,8 +167,8 @@ impl ReportFormatter for GithubPrFormatter {
                         out.push_str(&format!("- **Location:** Line {l}\n"));
                     }
                 }
-                out.push_str(&format!("- **Severity:** `{:?}`\n", v.severity()));
-                out.push_str(&format!("- **Message:** {}\n", v.message()));
+                out.push_str(&format!("- **Severity:** `{}`\n", v.severity()));
+                out.push_str(&format!("- **Message:** {}\n", escape_html(v.message())));
 
                 // Source snippet and squiggles if available
                 if let Some(line_num) = v.line() {
@@ -171,16 +177,20 @@ impl ReportFormatter for GithubPrFormatter {
                     {
                         let lang = detect_language(v.file_path());
                         let col_0 = v.column().unwrap_or(1).saturating_sub(1);
-                        let indent = " ".repeat(col_0.min(snippet_line.len()));
+                        let indent = " ".repeat(visual_indent_width(&snippet_line, col_0));
                         let width = compute_squiggle_width(v, &snippet_line, col_0);
                         let squiggles = "^".repeat(width.max(1));
+                        let snippet_body =
+                            format!("{line_num:>4} │ {snippet_line}\n     │ {indent}{squiggles}\n");
+                        let fence = markdown_fence_for(&snippet_body);
 
-                        out.push_str("\n```");
+                        out.push('\n');
+                        out.push_str(&fence);
                         out.push_str(lang);
                         out.push('\n');
-                        out.push_str(&format!("{line_num:>4} │ {snippet_line}\n"));
-                        out.push_str(&format!("     │ {indent}{squiggles}\n"));
-                        out.push_str("```\n");
+                        out.push_str(&snippet_body);
+                        out.push_str(&fence);
+                        out.push('\n');
                     }
                 }
 
@@ -189,8 +199,8 @@ impl ReportFormatter for GithubPrFormatter {
                     if !c.steps.is_empty() {
                         out.push_str("\n**Cycle Path:**\n");
                         for (idx, step) in c.steps.iter().enumerate() {
-                            let from = step.from_file.as_deref().unwrap_or("unknown");
-                            let to = step.to_file.as_deref().unwrap_or("unknown");
+                            let from = escape_html(step.from_file.as_deref().unwrap_or("unknown"));
+                            let to = escape_html(step.to_file.as_deref().unwrap_or("unknown"));
                             let arrow = if step.kind.is_type_only() {
                                 "⇢ (type-only)"
                             } else {
@@ -202,12 +212,14 @@ impl ReportFormatter for GithubPrFormatter {
                     if let Some(ref bp) = c.break_point {
                         out.push_str(&format!(
                             "\n**Suggested Break Point:** Decouple `{}` ➔ `{}` ({})\n",
-                            bp.from, bp.to, bp.reason
+                            escape_html(&bp.from),
+                            escape_html(&bp.to),
+                            escape_html(&bp.reason)
                         ));
                     }
                 }
 
-                let remediation = remediation_guidance(v);
+                let remediation = escape_html_tags(&remediation_guidance(v));
                 out.push_str(&format!("\n> **💡 Remediation:** {remediation}\n\n"));
                 out.push_str("</details>\n\n");
             }
@@ -215,10 +227,13 @@ impl ReportFormatter for GithubPrFormatter {
             // 3. Architecture Mermaid Diagram for violations
             let mermaid_diag = render_violations_mermaid(context.violations, Some(&context.root));
             if !mermaid_diag.is_empty() {
+                let fence = markdown_fence_for(&mermaid_diag);
                 out.push_str("### 🗺️ Architecture Dependency Diagram\n\n");
-                out.push_str("```mermaid\n");
+                out.push_str(&fence);
+                out.push_str("mermaid\n");
                 out.push_str(&mermaid_diag);
-                out.push_str("```\n\n");
+                out.push_str(&fence);
+                out.push_str("\n\n");
             }
         }
 
@@ -243,9 +258,12 @@ impl ReportFormatter for GithubPrFormatter {
 
             let impact_mermaid = render_impact_mermaid(impact);
             if !impact_mermaid.is_empty() {
-                out.push_str("```mermaid\n");
+                let fence = markdown_fence_for(&impact_mermaid);
+                out.push_str(&fence);
+                out.push_str("mermaid\n");
                 out.push_str(&impact_mermaid);
-                out.push_str("```\n\n");
+                out.push_str(&fence);
+                out.push_str("\n\n");
             }
         }
 
@@ -274,7 +292,7 @@ pub fn format_workflow_annotation(violation: &Violation, root: Option<&Path>) ->
     let file = normalize_file_path(raw_file, root);
 
     let mut params = Vec::with_capacity(3);
-    params.push(format!("file={file}"));
+    params.push(format!("file={}", escape_workflow_property(&file)));
 
     if let Some(line) = violation.line() {
         params.push(format!("line={line}"));
@@ -389,14 +407,16 @@ pub fn render_violations_mermaid(violations: &[Violation], root: Option<&Path>) 
     // Render Layer Subgraphs
     for (layer, nodes) in &layer_files {
         let clean_layer_id = sanitize_id(layer);
+        let safe_layer = sanitize_mermaid_label(layer);
         out.push_str(&format!(
-            "  subgraph sub_{clean_layer_id}[\"Layer: {layer}\"]\n"
+            "  subgraph sub_{clean_layer_id}[\"Layer: {safe_layer}\"]\n"
         ));
         for node_id in nodes {
             if let Some((path, _)) = node_map.iter().find(|(_, id)| *id == node_id) {
-                out.push_str(&format!("    {node_id}[\"{path}\"]\n"));
+                let safe_path = sanitize_mermaid_label(path);
+                out.push_str(&format!("    {node_id}[\"{safe_path}\"]\n"));
             } else {
-                out.push_str(&format!("    {node_id}[\"{layer}\"]\n"));
+                out.push_str(&format!("    {node_id}[\"{safe_layer}\"]\n"));
             }
         }
         out.push_str("  end\n");
@@ -404,13 +424,16 @@ pub fn render_violations_mermaid(violations: &[Violation], root: Option<&Path>) 
 
     // Render Cycle Subgraphs
     for (idx, (title, c_edges)) in cycle_subgraphs.iter().enumerate() {
-        out.push_str(&format!("  subgraph cycle_{idx}[\"{title}\"]\n"));
+        let safe_title = sanitize_mermaid_label(title);
+        out.push_str(&format!("  subgraph cycle_{idx}[\"{safe_title}\"]\n"));
         for (f, t) in c_edges {
             if let Some((path, _)) = node_map.iter().find(|(_, id)| *id == f) {
-                out.push_str(&format!("    {f}[\"{path}\"]\n"));
+                let safe_path = sanitize_mermaid_label(path);
+                out.push_str(&format!("    {f}[\"{safe_path}\"]\n"));
             }
             if let Some((path, _)) = node_map.iter().find(|(_, id)| *id == t) {
-                out.push_str(&format!("    {t}[\"{path}\"]\n"));
+                let safe_path = sanitize_mermaid_label(path);
+                out.push_str(&format!("    {t}[\"{safe_path}\"]\n"));
             }
             out.push_str(&format!("    {f} -- \"❌ loop\" --> {t}\n"));
         }
@@ -424,14 +447,16 @@ pub fn render_violations_mermaid(violations: &[Violation], root: Option<&Path>) 
             .iter()
             .any(|(_, edges)| edges.iter().any(|(f, t)| f == id || t == id));
         if !in_layer && !in_cycle {
-            out.push_str(&format!("  {id}[\"{path}\"]\n"));
+            let safe_path = sanitize_mermaid_label(path);
+            out.push_str(&format!("  {id}[\"{safe_path}\"]\n"));
         }
     }
 
     // Render Boundary and Public API edges
     for (from, to, label, is_violation) in edges {
         if is_violation {
-            out.push_str(&format!("  {from} -- \"{label}\" --> {to}\n"));
+            let safe_label = sanitize_mermaid_label(&label);
+            out.push_str(&format!("  {from} -- \"{safe_label}\" --> {to}\n"));
         } else {
             out.push_str(&format!("  {from} --> {to}\n"));
         }
@@ -462,26 +487,66 @@ pub fn render_violations_mermaid(violations: &[Violation], root: Option<&Path>) 
     out
 }
 
-/// Renders a Mermaid downstream blast-radius impact diagram.
+/// Renders a Mermaid downstream blast-radius impact diagram using real parent-child call paths.
 pub fn render_impact_mermaid(report: &ImpactReport) -> String {
     let mut out = String::with_capacity(1024);
     out.push_str("flowchart TD\n");
 
     let target_id = "target_symbol";
-    out.push_str(&format!("  {target_id}[\"🎯 {}\"]\n", report.target));
+    let safe_target = sanitize_mermaid_label(&report.target);
+    out.push_str(&format!("  {target_id}[\"🎯 {safe_target}\"]\n"));
+
+    let mut id_to_node: BTreeMap<String, String> = BTreeMap::new();
+    id_to_node.insert(report.target.clone(), target_id.to_string());
+    if let Some(ref tn) = report.target_node {
+        id_to_node.insert(tn.id.clone(), target_id.to_string());
+    }
 
     for (idx, caller) in report.direct_consumers.iter().enumerate().take(15) {
         let c_id = format!("dc_{idx}");
-        out.push_str(&format!("  {c_id}[\"{}\"] --> {target_id}\n", caller.name));
+        id_to_node.insert(caller.id.clone(), c_id.clone());
+        let safe_name = sanitize_mermaid_label(&caller.name);
+        out.push_str(&format!("  {c_id}[\"{safe_name}\"] --> {target_id}\n"));
     }
 
-    for (idx, caller) in report.transitive_consumers.iter().enumerate().take(15) {
+    let transitive_slice: Vec<_> = report.transitive_consumers.iter().take(15).collect();
+    for (idx, caller) in transitive_slice.iter().enumerate() {
         let tc_id = format!("tc_{idx}");
-        let dc_target = format!("dc_{}", idx % report.direct_consumers.len().max(1));
-        out.push_str(&format!(
-            "  {tc_id}[\"{}\"] -.-> {dc_target}\n",
-            caller.name
-        ));
+        id_to_node.insert(caller.id.clone(), tc_id);
+    }
+
+    let mut extra_idx = 0usize;
+    for (idx, caller) in transitive_slice.iter().enumerate() {
+        let tc_id = format!("tc_{idx}");
+        let safe_name = sanitize_mermaid_label(&caller.name);
+        let parent_raw = if caller.call_path.last().map(String::as_str) == Some(caller.id.as_str())
+        {
+            if caller.call_path.len() >= 2 {
+                Some(caller.call_path[caller.call_path.len() - 2].as_str())
+            } else {
+                None
+            }
+        } else {
+            caller.call_path.last().map(String::as_str)
+        };
+
+        if let Some(parent_key) = parent_raw {
+            let parent_node_id = if let Some(existing) = id_to_node.get(parent_key) {
+                existing.clone()
+            } else {
+                let p_id = format!("p_{extra_idx}");
+                extra_idx += 1;
+                let safe_parent = sanitize_mermaid_label(parent_key);
+                out.push_str(&format!("  {p_id}[\"{safe_parent}\"]\n"));
+                id_to_node.insert(parent_key.to_string(), p_id.clone());
+                p_id
+            };
+            out.push_str(&format!(
+                "  {tc_id}[\"{safe_name}\"] -.-> {parent_node_id}\n"
+            ));
+        } else {
+            out.push_str(&format!("  {tc_id}[\"{safe_name}\"]\n"));
+        }
     }
 
     out.push_str(
@@ -543,6 +608,16 @@ pub fn normalize_file_path(path_str: &str, root: Option<&Path>) -> String {
     trimmed.to_string()
 }
 
+/// Escapes special workflow command property values (`file=`, `title=`, etc.)
+/// according to GitHub Actions runner specifications.
+pub fn escape_workflow_property(val: &str) -> String {
+    val.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+        .replace(':', "%3A")
+        .replace(',', "%2C")
+}
+
 /// Escapes special workflow command message characters according to GitHub Actions runner specifications.
 pub fn escape_workflow_message(msg: &str) -> String {
     msg.replace('%', "%25")
@@ -550,10 +625,74 @@ pub fn escape_workflow_message(msg: &str) -> String {
         .replace('\n', "%0A")
 }
 
+/// Escapes HTML special characters for safe interpolation inside `<details>` / `<summary>` blocks.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// Escapes HTML tag metacharacters (`&`, `<`, `>`) while preserving single quotes for readability.
+fn escape_html_tags(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Escapes content for safe placement inside a Markdown table cell.
+fn escape_markdown_table_cell(text: &str) -> String {
+    escape_html(text)
+        .replace('|', "\\|")
+        .replace("\r\n", " ")
+        .replace(['\r', '\n'], " ")
+}
+
+/// Returns a Markdown backtick fence at least one backtick longer than any run in `content` (minimum 3).
+fn markdown_fence_for(content: &str) -> String {
+    let mut max_run = 0usize;
+    let mut cur_run = 0usize;
+    for ch in content.chars() {
+        if ch == '`' {
+            cur_run += 1;
+            if cur_run > max_run {
+                max_run = cur_run;
+            }
+        } else {
+            cur_run = 0;
+        }
+    }
+    "`".repeat(max_run.max(2) + 1)
+}
+
+/// Sanitizes arbitrary text for safe interpolation inside a quoted Mermaid label (`["..."]`).
+fn sanitize_mermaid_label(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("#quot;"),
+            '<' => out.push_str("#lt;"),
+            '>' => out.push_str("#gt;"),
+            '#' => out.push_str("#35;"),
+            ';' => out.push_str("#59;"),
+            '[' => out.push_str("#91;"),
+            ']' => out.push_str("#93;"),
+            '{' => out.push_str("#123;"),
+            '}' => out.push_str("#125;"),
+            '%' => out.push_str("#37;"),
+            '\r' | '\n' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Sanitizes a string identifier for use as a Mermaid node ID.
 fn sanitize_id(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
 }
 
@@ -593,9 +732,17 @@ fn detect_language(file_path: &str) -> &'static str {
 fn compute_squiggle_width(violation: &Violation, line_str: &str, col_0: usize) -> usize {
     if let Some(span) = violation.span() {
         if span.start.line == span.end.line && span.end.column > span.start.column {
-            return span.end.column - span.start.column;
+            let start_b = clamp_to_char_boundary(line_str, span.start.column.saturating_sub(1));
+            let end_b = clamp_to_char_boundary(line_str, span.end.column.saturating_sub(1));
+            if end_b > start_b {
+                return line_str[start_b..end_b].chars().count().max(1);
+            }
+            return (span.end.column - span.start.column).max(1);
         }
     }
+
+    let safe_col = clamp_to_char_boundary(line_str, col_0);
+    let remainder = &line_str[safe_col..];
 
     let target_sym = match violation {
         Violation::Boundary(b) => b.target_symbol.as_deref(),
@@ -603,8 +750,8 @@ fn compute_squiggle_width(violation: &Violation, line_str: &str, col_0: usize) -
         _ => None,
     };
     if let Some(sym) = target_sym {
-        if line_str[col_0.min(line_str.len())..].contains(sym) {
-            return sym.len();
+        if remainder.contains(sym) {
+            return sym.chars().count().max(1);
         }
     }
 
@@ -614,12 +761,11 @@ fn compute_squiggle_width(violation: &Violation, line_str: &str, col_0: usize) -
         _ => None,
     };
     if let Some(tf) = target_file {
-        if line_str[col_0.min(line_str.len())..].contains(tf) {
-            return tf.len();
+        if remainder.contains(tf) {
+            return tf.chars().count().max(1);
         }
     }
 
-    let remainder = &line_str[col_0.min(line_str.len())..];
     let word_len = remainder
         .chars()
         .take_while(|c| !c.is_whitespace() && *c != ';' && *c != ',' && *c != '(' && *c != '{')
@@ -640,5 +786,118 @@ fn format_duration(duration: Duration) -> String {
         format!("{millis}ms")
     } else {
         format!("{:.2}s", duration.as_secs_f64())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use archon_core::graph::GraphNodeKind;
+    use archon_core::rules::BoundaryViolation;
+    use archon_core::types::ImpactedNode;
+
+    #[test]
+    fn test_escape_workflow_property_vs_message() {
+        assert_eq!(
+            escape_workflow_property("src/a:b,c%d\r\ne.ts"),
+            "src/a%3Ab%2Cc%25d%0D%0Ae.ts"
+        );
+        assert_eq!(
+            escape_workflow_message("msg: a,b 100%\r\nline2"),
+            "msg: a,b 100%25%0D%0Aline2"
+        );
+
+        let v: Violation = BoundaryViolation::new(
+            "domain",
+            "infra",
+            "src/a:b,c.ts",
+            RuleSeverity::Error,
+            "bad: dep, 100%\nnext",
+        )
+        .into();
+        let ann = format_workflow_annotation(&v, None);
+        assert_eq!(
+            ann,
+            "::error file=src/a%3Ab%2Cc.ts::bad: dep, 100%25%0Anext"
+        );
+    }
+
+    #[test]
+    fn test_markdown_fence_dynamic_sizing() {
+        assert_eq!(markdown_fence_for("no backticks"), "```");
+        assert_eq!(markdown_fence_for("has ``` fence"), "````");
+        assert_eq!(markdown_fence_for("has ```` fence"), "`````");
+    }
+
+    #[test]
+    fn test_html_and_mermaid_sanitization() {
+        assert_eq!(
+            escape_html("<script>\"'&</script>"),
+            "&lt;script&gt;&quot;&#39;&amp;&lt;/script&gt;"
+        );
+        let sanitized = sanitize_mermaid_label("a\"b<c>d#e;f[g]{h}%%i\nj");
+        assert!(!sanitized.contains('"'));
+        assert!(!sanitized.contains('<'));
+        assert!(!sanitized.contains('>'));
+        assert!(!sanitized.contains("e;f"));
+        assert!(sanitized.contains("#59;"));
+        assert!(!sanitized.contains('['));
+        assert!(!sanitized.contains(']'));
+        assert!(!sanitized.contains('{'));
+        assert!(!sanitized.contains('}'));
+        assert!(!sanitized.contains('\n'));
+        assert!(!sanitized.contains("%%"));
+    }
+
+    #[test]
+    fn test_render_impact_mermaid_uses_real_call_paths() {
+        let mut report = ImpactReport::new("target.ts::Target");
+        report.direct_consumers.push(ImpactedNode::new(
+            "a.ts::A",
+            "A",
+            GraphNodeKind::Function,
+            1,
+            vec!["target.ts::Target".to_string(), "a.ts::A".to_string()],
+        ));
+        report.direct_consumers.push(ImpactedNode::new(
+            "b.ts::B",
+            "B",
+            GraphNodeKind::Function,
+            1,
+            vec!["target.ts::Target".to_string(), "b.ts::B".to_string()],
+        ));
+        report.transitive_consumers.push(ImpactedNode::new(
+            "c.ts::C",
+            "C",
+            GraphNodeKind::Function,
+            2,
+            vec![
+                "target.ts::Target".to_string(),
+                "b.ts::B".to_string(),
+                "c.ts::C".to_string(),
+            ],
+        ));
+        let mermaid = render_impact_mermaid(&report);
+        // Must connect C -> B (dc_1), NOT C -> A (dc_0) via modulo 0 % 2
+        assert!(mermaid.contains("tc_0[\"C\"] -.-> dc_1"));
+        assert!(!mermaid.contains("tc_0[\"C\"] -.-> dc_0"));
+    }
+
+    #[test]
+    fn test_utf8_squiggle_width_no_panic() {
+        let line = "const s = \"日本語🚀\"; import x from './infra';";
+        let v: Violation = BoundaryViolation::new(
+            "domain",
+            "infra",
+            "src/domain/utf8.ts",
+            RuleSeverity::Error,
+            "Denied",
+        )
+        .with_target_symbol("日本語")
+        .into();
+
+        for col_0 in 0..=line.len() + 2 {
+            assert!(compute_squiggle_width(&v, line, col_0) >= 1);
+        }
     }
 }

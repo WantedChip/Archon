@@ -16,17 +16,21 @@ pub fn run(cmd: &BaselineCommands) -> Result<i32> {
             path,
             output,
             config,
-        } => run_record(path, output, config.as_ref()),
+        } => run_record(path, output.as_ref(), config.as_ref()),
         BaselineCommands::Prune {
             path,
             baseline_path,
             config,
-        } => run_prune(path, baseline_path, config.as_ref()),
+        } => run_prune(path, baseline_path.as_ref(), config.as_ref()),
     }
 }
 
 /// Snapshots existing violations into a baseline file.
-fn run_record(root: &PathBuf, output: &PathBuf, config_path: Option<&PathBuf>) -> Result<i32> {
+fn run_record(
+    root: &PathBuf,
+    output: Option<&PathBuf>,
+    config_path: Option<&PathBuf>,
+) -> Result<i32> {
     let config = if let Some(cp) = config_path {
         match ArchonConfig::from_file(cp) {
             Ok(c) => c,
@@ -65,10 +69,13 @@ fn run_record(root: &PathBuf, output: &PathBuf, config_path: Option<&PathBuf>) -
         );
     }
 
-    let target_file = if output.is_relative() {
-        root.join(output)
+    let raw_output = output
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from(&config.baseline.path));
+    let target_file = if raw_output.is_relative() {
+        root.join(raw_output)
     } else {
-        output.clone()
+        raw_output
     };
 
     let baseline = create_baseline(&violations);
@@ -89,34 +96,9 @@ fn run_record(root: &PathBuf, output: &PathBuf, config_path: Option<&PathBuf>) -
 /// Prunes resolved or stale violations from an existing baseline snapshot.
 fn run_prune(
     root: &PathBuf,
-    baseline_path: &PathBuf,
+    baseline_path: Option<&PathBuf>,
     config_path: Option<&PathBuf>,
 ) -> Result<i32> {
-    let target_file = if baseline_path.is_relative() {
-        root.join(baseline_path)
-    } else {
-        baseline_path.clone()
-    };
-
-    if !target_file.exists() {
-        eprintln!(
-            "Error: Baseline snapshot file '{}' does not exist",
-            target_file.display()
-        );
-        return Ok(EXIT_ERROR);
-    }
-
-    let mut baseline = match load_baseline(&target_file) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!(
-                "Error loading baseline file '{}': {e}",
-                target_file.display()
-            );
-            return Ok(EXIT_ERROR);
-        }
-    };
-
     let config = if let Some(cp) = config_path {
         match ArchonConfig::from_file(cp) {
             Ok(c) => c,
@@ -135,6 +117,34 @@ fn run_prune(
                 );
                 return Ok(EXIT_ERROR);
             }
+        }
+    };
+
+    let raw_baseline = baseline_path
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from(&config.baseline.path));
+    let target_file = if raw_baseline.is_relative() {
+        root.join(raw_baseline)
+    } else {
+        raw_baseline
+    };
+
+    if !target_file.exists() {
+        eprintln!(
+            "Error: Baseline snapshot file '{}' does not exist",
+            target_file.display()
+        );
+        return Ok(EXIT_ERROR);
+    }
+
+    let mut baseline = match load_baseline(&target_file) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!(
+                "Error loading baseline file '{}': {e}",
+                target_file.display()
+            );
+            return Ok(EXIT_ERROR);
         }
     };
 

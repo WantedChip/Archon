@@ -400,7 +400,7 @@ fn test_pr_comment_boundary_violation() {
     assert!(comment.contains("- **Rule:** `DomainCannotDependOnInfra`"));
     assert!(comment.contains("- **File:** `src/domain/order_service.ts`"));
     assert!(comment.contains("- **Location:** Line 1, Column 1"));
-    assert!(comment.contains("- **Severity:** `Error`"));
+    assert!(comment.contains("- **Severity:** `error`"));
 
     // 5. Source Snippet & Squiggle
     assert!(comment.contains("```typescript"));
@@ -685,16 +685,17 @@ fn test_cli_github_pr_format_execution() {
         .stdout(predicate::str::contains("DomainCannotDependOnInfra"))
         .stdout(predicate::str::contains("```mermaid"));
 
-    // 2. Check with --format github-pr and --github-annotations
+    // 2. Check with --format github-pr and --github-annotations (annotations go to stderr)
     let mut cmd_ann = AssertCmd::cargo_bin("archon").expect("Failed to locate archon binary");
     cmd_ann
         .current_dir(&ws.root)
         .args(["check", "--format", "github-pr", "--github-annotations"])
         .assert()
         .code(1)
-        .stdout(predicate::str::contains(
+        .stderr(predicate::str::contains(
             "::error file=src/domain/order_service.ts,line=1,col=1::",
         ))
+        .stdout(predicate::str::contains("::error ").not())
         .stdout(predicate::str::contains("## 🛡️ Archon Architecture Report"));
 
     // 3. Check alias --format pr

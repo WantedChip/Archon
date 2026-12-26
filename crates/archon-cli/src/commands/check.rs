@@ -7,9 +7,9 @@ use std::time::Instant;
 use anyhow::Result;
 use archon_core::baseline::load_baseline;
 use archon_core::config::ArchonConfig;
-use serde::{Deserialize, Serialize};
 
 use crate::cli::{CheckFormat, EXIT_ERROR, EXIT_SUCCESS, EXIT_VIOLATIONS};
+pub use crate::formatters::BaselineStatus;
 use crate::formatters::{create_formatter, ReportContext};
 use crate::git::{
     get_diff_files, get_staged_files, is_violation_in_changed_files, normalize_git_path,
@@ -39,14 +39,6 @@ pub struct CheckOptions {
     pub no_cache: bool,
 }
 
-/// Baseline tracking status summary.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BaselineStatus {
-    pub baselined_count: usize,
-    pub stale_count: usize,
-    pub baseline_path: String,
-}
-
 /// Executes architectural checks across the target repository.
 pub fn run(options: CheckOptions) -> Result<i32> {
     let start_time = Instant::now();
@@ -59,7 +51,12 @@ pub fn run(options: CheckOptions) -> Result<i32> {
                 return Ok(EXIT_ERROR);
             }
         };
-        let r = if target.is_dir() {
+        let r = if target == Path::new(".") {
+            cp.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| target.to_path_buf())
+        } else if target.is_dir() {
             target.to_path_buf()
         } else {
             target
@@ -191,23 +188,22 @@ pub fn run(options: CheckOptions) -> Result<i32> {
         );
     }
 
-    // Filter violations to only those originating from or participating in modified files
-    if let Some(ref filter_files) = changed_files_filter {
-        all_violations.retain(|v| is_violation_in_changed_files(v, filter_files));
-    }
-
-    // Determine baseline configuration
+    // Determine baseline configuration (explicit --baseline always honored; otherwise respect config.baseline.enabled)
     let baseline_path = if let Some(ref bp) = options.baseline {
         Some(bp.clone())
-    } else {
+    } else if config.baseline.enabled {
         let candidate = root.join(&config.baseline.path);
         if candidate.exists() {
             Some(candidate)
         } else {
             None
         }
+    } else {
+        None
     };
 
+    // Compare against baseline on UNFILTERED violations first so stale_count reflects the entire repo,
+    // then apply changed_files_filter to reported/net-new violations.
     let (active_violations, baseline_info) = if let Some(ref bp) = baseline_path {
         if !bp.exists() {
             eprintln!("Error: Baseline snapshot file '{}' not found", bp.display());
@@ -230,13 +226,22 @@ pub fn run(options: CheckOptions) -> Result<i32> {
             stale_count: comparison.stale.len(),
             baseline_path: bp.to_string_lossy().to_string(),
         };
-        (comparison.net_new, Some(info))
+        let mut net_new = comparison.net_new;
+        if let Some(ref filter_files) = changed_files_filter {
+            net_new.retain(|v| is_violation_in_changed_files(v, filter_files));
+        }
+        (net_new, Some(info))
     } else {
+        if let Some(ref filter_files) = changed_files_filter {
+            all_violations.retain(|v| is_violation_in_changed_files(v, filter_files));
+        }
         (all_violations, None)
     };
 
     let summary = scan_result.engine.summary(&active_violations);
-    let has_failures = if options.strict {
+    let has_failures = if baseline_info.is_some() && !config.baseline.fail_on_untracked {
+        false
+    } else if options.strict {
         summary.errors > 0 || summary.warnings > 0
     } else {
         summary.errors > 0
@@ -279,7 +284,7 @@ pub fn run(options: CheckOptions) -> Result<i32> {
         for violation in &active_violations {
             let annotation = crate::formatters::format_workflow_annotation(violation, Some(&root));
             if !annotation.is_empty() {
-                println!("{annotation}");
+                eprintln!("{annotation}");
             }
         }
     }

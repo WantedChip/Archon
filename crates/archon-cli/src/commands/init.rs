@@ -256,6 +256,10 @@ fn detect_and_scaffold_config(root: &Path) -> ArchonConfig {
     };
 
     ArchonConfig {
+        schema: Some(
+            "https://raw.githubusercontent.com/WantedChip/archon/main/crates/archon-core/schema/archon.schema.json"
+                .to_string(),
+        ),
         layers,
         rules,
         cycles: CyclesConfig {
