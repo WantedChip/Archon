@@ -12,12 +12,54 @@ use archon_core::rules::violation::Violation;
 use archon_core::types::Span;
 use tower_lsp::lsp_types::*;
 
+/// Converts a 0-based UTF-8 byte column within a single line to a 0-based UTF-16 code unit offset.
+#[inline]
+pub fn byte_col_to_utf16(line: &str, byte_col: usize) -> u32 {
+    let mut col = byte_col.min(line.len());
+    while col > 0 && !line.is_char_boundary(col) {
+        col -= 1;
+    }
+    line[..col].encode_utf16().count() as u32
+}
+
+/// Converts a 0-based UTF-16 code unit offset within a single line to a 0-based UTF-8 byte offset.
+#[inline]
+pub fn utf16_to_byte_col(line: &str, utf16_col: u32) -> usize {
+    let mut units = 0u32;
+    for (byte_idx, ch) in line.char_indices() {
+        if units >= utf16_col {
+            return byte_idx;
+        }
+        units += ch.len_utf16() as u32;
+    }
+    line.len()
+}
+
 /// Converts a 1-based Archon line and column to a 0-based LSP [`Position`].
+///
+/// When source text is available, prefer [`position_to_lsp_position_in_text`] so that
+/// columns are converted from UTF-8 bytes to UTF-16 code units.
 #[inline]
 pub fn position_to_lsp_position(line: usize, column: usize) -> Position {
     Position {
         line: (line.saturating_sub(1)) as u32,
         character: (column.saturating_sub(1)) as u32,
+    }
+}
+
+/// Converts a 1-based Archon line and byte column to a 0-based LSP [`Position`] with UTF-16 character offset.
+#[inline]
+pub fn position_to_lsp_position_in_text(text: &str, line: usize, column: usize) -> Position {
+    let line_0 = line.saturating_sub(1);
+    let byte_col_0 = column.saturating_sub(1);
+    let character = text
+        .lines()
+        .nth(line_0)
+        .map(|l| byte_col_to_utf16(l, byte_col_0))
+        .unwrap_or(byte_col_0 as u32);
+    Position {
+        line: line_0 as u32,
+        character,
     }
 }
 
@@ -29,6 +71,18 @@ pub fn span_to_lsp_range(span: &Span) -> Range {
     let mut end = position_to_lsp_position(span.end.line, span.end.column);
 
     // If zero-width range on single line, ensure at least 1 character width for editor visibility
+    if start.line == end.line && end.character <= start.character {
+        end.character = start.character.saturating_add(1);
+    }
+
+    Range { start, end }
+}
+
+/// Converts an Archon [`Span`] to an LSP [`Range`] using UTF-16 code unit column offsets derived from `text`.
+pub fn span_to_lsp_range_in_text(text: &str, span: &Span) -> Range {
+    let start = position_to_lsp_position_in_text(text, span.start.line, span.start.column);
+    let mut end = position_to_lsp_position_in_text(text, span.end.line, span.end.column);
+
     if start.line == end.line && end.character <= start.character {
         end.character = start.character.saturating_add(1);
     }
@@ -56,6 +110,28 @@ pub fn violation_to_lsp_range(violation: &Violation) -> Range {
         span_to_lsp_range(span)
     } else if let Some(line) = violation.line() {
         coordinates_to_lsp_range(line, violation.column())
+    } else {
+        Range {
+            start: Position::new(0, 0),
+            end: Position::new(0, 1),
+        }
+    }
+}
+
+/// Computes the LSP [`Range`] for a given [`Violation`] using UTF-16 code unit column offsets derived from `text`.
+pub fn violation_to_lsp_range_in_text(text: &str, violation: &Violation) -> Range {
+    if let Some(span) = violation.span() {
+        span_to_lsp_range_in_text(text, span)
+    } else if let Some(line) = violation.line() {
+        if let Some(col) = violation.column() {
+            let start = position_to_lsp_position_in_text(text, line, col);
+            Range {
+                start,
+                end: Position::new(start.line, start.character.saturating_add(1)),
+            }
+        } else {
+            coordinates_to_lsp_range(line, None)
+        }
     } else {
         Range {
             start: Position::new(0, 0),
@@ -182,8 +258,42 @@ pub fn resolve_file_url(
         }
     }
 
-    // 4. Fallback URL
-    Url::parse(&format!("file:///{}", norm_target)).ok()
+    // 4. Fallback URL with percent-encoding for spaces, '#', '?', etc.
+    Url::parse(&format!(
+        "file:///{}",
+        encode_url_path_segments(&norm_target)
+    ))
+    .ok()
+}
+
+fn encode_url_path_segments(path: &str) -> String {
+    path.split('/')
+        .map(|seg| {
+            let mut encoded = String::with_capacity(seg.len());
+            for b in seg.bytes() {
+                match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                        encoded.push(b as char);
+                    }
+                    _ => {
+                        encoded.push('%');
+                        encoded.push(hex_upper(b >> 4));
+                        encoded.push(hex_upper(b & 0x0F));
+                    }
+                }
+            }
+            encoded
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn hex_upper(nibble: u8) -> char {
+    match nibble {
+        0..=9 => (b'0' + nibble) as char,
+        10..=15 => (b'A' + (nibble - 10)) as char,
+        _ => '0',
+    }
 }
 
 /// Converts a collection of [`Violation`] items into LSP diagnostics grouped by document [`Url`].
@@ -192,7 +302,50 @@ pub fn convert_violations_to_diagnostics(
     open_docs: &[(Url, String)],
     workspace_root: Option<&Path>,
 ) -> HashMap<Url, Vec<Diagnostic>> {
+    convert_violations_to_diagnostics_with_texts(violations, open_docs, workspace_root, None)
+}
+
+/// Converts a collection of [`Violation`] items into LSP diagnostics, using optional
+/// document text buffers to compute UTF-16 column offsets.
+pub fn convert_violations_to_diagnostics_with_texts(
+    violations: &[Violation],
+    open_docs: &[(Url, String)],
+    workspace_root: Option<&Path>,
+    doc_texts: Option<&HashMap<Url, String>>,
+) -> HashMap<Url, Vec<Diagnostic>> {
     let mut map: HashMap<Url, Vec<Diagnostic>> = HashMap::new();
+
+    let range_for_violation = |uri: &Url, violation: &Violation| -> Range {
+        if let Some(text) = doc_texts.and_then(|t| t.get(uri)) {
+            violation_to_lsp_range_in_text(text, violation)
+        } else {
+            violation_to_lsp_range(violation)
+        }
+    };
+
+    let range_for_step =
+        |uri: &Url, span: Option<Span>, line: Option<usize>, column: Option<usize>| -> Range {
+            let text = doc_texts.and_then(|t| t.get(uri));
+            if let Some(span) = span {
+                match text {
+                    Some(t) => span_to_lsp_range_in_text(t, &span),
+                    None => span_to_lsp_range(&span),
+                }
+            } else if let Some(line) = line {
+                match (text, column) {
+                    (Some(t), Some(col)) => {
+                        let start = position_to_lsp_position_in_text(t, line, col);
+                        Range::new(
+                            start,
+                            Position::new(start.line, start.character.saturating_add(1)),
+                        )
+                    }
+                    _ => coordinates_to_lsp_range(line, column),
+                }
+            } else {
+                Range::new(Position::new(0, 0), Position::new(0, 1))
+            }
+        };
 
     for violation in violations {
         let severity = match rule_severity_to_diagnostic_severity(violation.severity()) {
@@ -208,7 +361,7 @@ pub fn convert_violations_to_diagnostics(
             Violation::Boundary(_) | Violation::PublicApi(_) | Violation::Suppression(_) => {
                 let file_path = violation.file_path();
                 if let Some(uri) = resolve_file_url(file_path, open_docs, workspace_root) {
-                    let range = violation_to_lsp_range(violation);
+                    let range = range_for_violation(&uri, violation);
                     let diag = Diagnostic {
                         range,
                         severity: Some(severity),
@@ -237,13 +390,7 @@ pub fn convert_violations_to_diagnostics(
                             None => continue,
                         };
 
-                        let range = if let Some(span) = step.span {
-                            span_to_lsp_range(&span)
-                        } else if let Some(line) = step.line {
-                            coordinates_to_lsp_range(line, step.column)
-                        } else {
-                            Range::new(Position::new(0, 0), Position::new(0, 1))
-                        };
+                        let range = range_for_step(&uri, step.span, step.line, step.column);
 
                         // Build related information for other steps along the cycle
                         let mut related = Vec::new();
@@ -253,13 +400,12 @@ pub fn convert_violations_to_diagnostics(
                                     if let Some(other_uri) =
                                         resolve_file_url(other_file, open_docs, workspace_root)
                                     {
-                                        let other_range = if let Some(span) = other_step.span {
-                                            span_to_lsp_range(&span)
-                                        } else if let Some(line) = other_step.line {
-                                            coordinates_to_lsp_range(line, other_step.column)
-                                        } else {
-                                            Range::new(Position::new(0, 0), Position::new(0, 1))
-                                        };
+                                        let other_range = range_for_step(
+                                            &other_uri,
+                                            other_step.span,
+                                            other_step.line,
+                                            other_step.column,
+                                        );
                                         related.push(DiagnosticRelatedInformation {
                                             location: Location {
                                                 uri: other_uri,
@@ -614,5 +760,16 @@ mod tests {
         assert_eq!(diags_b.len(), 1);
         assert_eq!(diags_b[0].range.start.line, 1);
         assert_eq!(diags_b[0].range.start.character, 0);
+    }
+
+    #[test]
+    fn test_utf16_column_conversion_and_url_encoding() {
+        let line = "const 😀 = 'héllo';";
+        let emoji_end_byte = "const 😀".len();
+        assert_eq!(byte_col_to_utf16(line, emoji_end_byte), 8); // 6 ASCII + 2 UTF-16 units
+        assert_eq!(utf16_to_byte_col(line, 8), emoji_end_byte);
+
+        let url = resolve_file_url("src/my file#1?a=b.ts", &[], None).unwrap();
+        assert_eq!(url.as_str(), "file:///src/my%20file%231%3Fa%3Db.ts");
     }
 }

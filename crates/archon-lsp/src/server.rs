@@ -10,7 +10,7 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{async_trait, Client, LanguageServer, LspService, Server};
 
-use crate::diagnostics::convert_violations_to_diagnostics;
+use crate::diagnostics::convert_violations_to_diagnostics_with_texts;
 use crate::state::ServerState;
 
 /// Language Server Protocol implementation for Archon architecture engine.
@@ -134,7 +134,7 @@ impl ArchonLanguageServer {
         published_uris: &Arc<Mutex<HashSet<Url>>>,
         target: Option<(&Url, Option<i32>)>,
     ) {
-        let (violations, open_docs, root) = {
+        let (violations, open_docs, doc_texts, root) = {
             let mut state_guard = state.write().await;
             let violations = state_guard.evaluate_violations();
             let open_docs: Vec<(Url, i32, String)> = state_guard
@@ -142,8 +142,13 @@ impl ArchonLanguageServer {
                 .values()
                 .map(|d| (d.uri.clone(), d.version, d.rel_path.clone()))
                 .collect();
+            let doc_texts: HashMap<Url, String> = state_guard
+                .documents
+                .values()
+                .map(|d| (d.uri.clone(), d.text.clone()))
+                .collect();
             let root = state_guard.workspace_root.clone();
-            (violations, open_docs, root)
+            (violations, open_docs, doc_texts, root)
         };
 
         let docs_summary: Vec<(Url, String)> = open_docs
@@ -151,8 +156,12 @@ impl ArchonLanguageServer {
             .map(|(u, _, rel)| (u.clone(), rel.clone()))
             .collect();
 
-        let mut diag_map =
-            convert_violations_to_diagnostics(&violations, &docs_summary, root.as_deref());
+        let mut diag_map = convert_violations_to_diagnostics_with_texts(
+            &violations,
+            &docs_summary,
+            root.as_deref(),
+            Some(&doc_texts),
+        );
 
         let mut pub_guard = published_uris.lock().await;
 
@@ -245,36 +254,70 @@ impl LanguageServer for ArchonLanguageServer {
             .log_message(MessageType::INFO, "Archon LSP initialized.")
             .await;
 
-        // Spawn background initial workspace scanning
+        // Spawn background initial workspace scanning without holding the state lock across disk I/O
         let state = Arc::clone(&self.state);
         let client = self.client.clone();
         let published_uris = Arc::clone(&self.published_uris);
         tokio::spawn(async move {
-            let mut state_guard = state.write().await;
-            if let Err(e) = state_guard.scan_workspace() {
-                tracing::warn!("Initial workspace scan encountered error: {}", e);
-                client
-                    .log_message(
-                        MessageType::WARNING,
-                        format!("Archon workspace scan warning: {e}"),
-                    )
-                    .await;
+            let snapshot = {
+                let mut state_guard = state.write().await;
+                state_guard.scan_snapshot()
+            };
+
+            if let Some(snapshot) = snapshot {
+                let scan_res = tokio::task::spawn_blocking(move || {
+                    ServerState::perform_workspace_scan(snapshot)
+                })
+                .await;
+
+                match scan_res {
+                    Ok(Ok(output)) => {
+                        let file_count = output.discovered_files.len();
+                        {
+                            let mut state_guard = state.write().await;
+                            state_guard.apply_scan_output(output);
+                        }
+                        tracing::info!(
+                            "Archon initial workspace scan complete. Discovered {} files.",
+                            file_count
+                        );
+                        client
+                            .log_message(
+                                MessageType::INFO,
+                                format!("Archon workspace scan complete ({file_count} files)."),
+                            )
+                            .await;
+                    }
+                    Ok(Err(e)) => {
+                        let err_msg = e.to_string();
+                        if err_msg.contains("Failed to load Archon config") {
+                            tracing::error!("{}", err_msg);
+                            client.log_message(MessageType::ERROR, &err_msg).await;
+                            client.show_message(MessageType::ERROR, &err_msg).await;
+                        } else {
+                            tracing::warn!("Initial workspace scan encountered error: {}", err_msg);
+                            client
+                                .log_message(
+                                    MessageType::WARNING,
+                                    format!("Archon workspace scan warning: {err_msg}"),
+                                )
+                                .await;
+                        }
+                    }
+                    Err(join_err) => {
+                        tracing::error!("Background workspace scan task panicked: {}", join_err);
+                        client
+                            .log_message(
+                                MessageType::ERROR,
+                                format!("Archon workspace scan task failed: {join_err}"),
+                            )
+                            .await;
+                    }
+                }
             } else {
-                tracing::info!(
-                    "Archon initial workspace scan complete. Discovered {} files.",
-                    state_guard.discovered_files.len()
-                );
-                client
-                    .log_message(
-                        MessageType::INFO,
-                        format!(
-                            "Archon workspace scan complete ({} files).",
-                            state_guard.discovered_files.len()
-                        ),
-                    )
-                    .await;
+                let mut state_guard = state.write().await;
+                state_guard.scan_completed = true;
             }
-            drop(state_guard);
 
             // Publish initial diagnostics across workspace
             Self::publish_diagnostics_impl(&client, &state, &published_uris, None).await;
@@ -343,10 +386,22 @@ impl LanguageServer for ArchonLanguageServer {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-        {
+        let err = {
             let mut state = self.state.write().await;
-            if let Err(e) = state.handle_watched_files_change(params.changes) {
-                tracing::warn!("Failed to handle watched files change: {}", e);
+            state.handle_watched_files_change(params.changes).err()
+        };
+
+        if let Some(e) = err {
+            let msg = format!("Archon watched files update failed: {e}");
+            tracing::error!("{}", msg);
+            let msg_type = if msg.contains("Failed to load Archon config") {
+                MessageType::ERROR
+            } else {
+                MessageType::WARNING
+            };
+            self.client.log_message(msg_type, &msg).await;
+            if msg_type == MessageType::ERROR {
+                self.client.show_message(MessageType::ERROR, &msg).await;
             }
         }
 

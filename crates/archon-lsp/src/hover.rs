@@ -22,7 +22,7 @@ use archon_parser::resolver::{ResolvedTarget, ResolverFactory};
 use tower_lsp::lsp_types::*;
 
 use crate::code_actions::extract_import_specifier;
-use crate::diagnostics::span_to_lsp_range;
+use crate::diagnostics::{byte_col_to_utf16, span_to_lsp_range_in_text, utf16_to_byte_col};
 use crate::state::{parse_source, ServerState};
 
 /// Provider for Language Server Protocol `textDocument/hover` requests.
@@ -79,6 +79,7 @@ impl HoverProvider {
         // 1. Check if cursor is on an import statement or import specifier
         if let Some(hover) = Self::try_import_hover(
             position,
+            text,
             line_str,
             line_idx,
             &parse_result,
@@ -95,6 +96,7 @@ impl HoverProvider {
         // 2. Check if cursor is on an exported function/class/struct/interface/symbol declaration
         if let Some(hover) = Self::try_symbol_hover(
             position,
+            text,
             line_str,
             line_idx,
             &parse_result,
@@ -113,6 +115,7 @@ impl HoverProvider {
     #[allow(clippy::too_many_arguments)]
     fn try_import_hover(
         position: Position,
+        text: &str,
         line_str: &str,
         line_idx: usize,
         parse_result: &ParseResult,
@@ -159,7 +162,7 @@ impl HoverProvider {
                     Position::new(position.line, info.end_col),
                 ))
             } else if let Some(dep) = matched_dep {
-                Some(span_to_lsp_range(&dep.span))
+                Some(span_to_lsp_range_in_text(text, &dep.span))
             } else {
                 Some(Range::new(
                     Position::new(position.line, info.start_col),
@@ -167,7 +170,7 @@ impl HoverProvider {
                 ))
             }
         } else {
-            matched_dep.map(|dep| span_to_lsp_range(&dep.span))
+            matched_dep.map(|dep| span_to_lsp_range_in_text(text, &dep.span))
         };
 
         // Resolve target file path
@@ -249,8 +252,10 @@ impl HoverProvider {
     }
 
     /// Attempts to generate a symbol blast-radius hover tooltip.
+    #[allow(clippy::too_many_arguments)]
     fn try_symbol_hover(
         position: Position,
+        text: &str,
         line_str: &str,
         line_idx: usize,
         parse_result: &ParseResult,
@@ -310,12 +315,14 @@ impl HoverProvider {
                 )
             })
         } else if let Some(col) = line_str.find(&matched_entity.name) {
+            let start_col = byte_col_to_utf16(line_str, col);
+            let end_col = byte_col_to_utf16(line_str, col + matched_entity.name.len());
             Some(Range::new(
-                Position::new(position.line, col as u32),
-                Position::new(position.line, (col + matched_entity.name.len()) as u32),
+                Position::new(position.line, start_col),
+                Position::new(position.line, end_col),
             ))
         } else {
-            Some(span_to_lsp_range(&matched_entity.span))
+            Some(span_to_lsp_range_in_text(text, &matched_entity.span))
         };
 
         // Resolve symbol layer
@@ -726,28 +733,18 @@ pub fn format_symbol_hover(
     md
 }
 
-/// Extracts the identifier word at the specified 0-based character column.
+/// Extracts the identifier word at the specified 0-based UTF-16 code unit column.
 pub fn extract_word_at_position(line: &str, char_idx: usize) -> Option<(&str, u32, u32)> {
     if line.is_empty() {
         return None;
     }
 
-    // Convert char index to byte index
-    let mut current_char = 0;
-    let mut byte_idx = None;
-    for (b_idx, _ch) in line.char_indices() {
-        if current_char == char_idx {
-            byte_idx = Some(b_idx);
-            break;
-        }
-        current_char += 1;
+    let total_utf16 = line.encode_utf16().count();
+    if char_idx > total_utf16 {
+        return None;
     }
 
-    if byte_idx.is_none() && current_char == char_idx {
-        byte_idx = Some(line.len());
-    }
-
-    let byte_offset = byte_idx?;
+    let byte_offset = utf16_to_byte_col(line, char_idx as u32);
     let bytes = line.as_bytes();
     let is_ident_char = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
 
@@ -779,8 +776,8 @@ pub fn extract_word_at_position(line: &str, char_idx: usize) -> Option<(&str, u3
         return None;
     }
 
-    let start_col = line[..start].chars().count() as u32;
-    let end_col = start_col + word.chars().count() as u32;
+    let start_col = byte_col_to_utf16(line, start);
+    let end_col = byte_col_to_utf16(line, end);
 
     Some((word, start_col, end_col))
 }
@@ -806,5 +803,15 @@ mod tests {
 
         let res_empty = extract_word_at_position("", 0);
         assert_eq!(res_empty, None);
+
+        // Non-BMP emoji before identifier takes 2 UTF-16 code units
+        let emoji_line = "/* 😀 */ export class MySvc";
+        let utf16_col = emoji_line[..emoji_line.find("MySvc").unwrap()]
+            .encode_utf16()
+            .count();
+        let res_emoji = extract_word_at_position(emoji_line, utf16_col + 1).unwrap();
+        assert_eq!(res_emoji.0, "MySvc");
+        assert_eq!(res_emoji.1, utf16_col as u32);
+        assert_eq!(res_emoji.2, (utf16_col + "MySvc".len()) as u32);
     }
 }

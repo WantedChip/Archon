@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use archon_core::cache::{
     compute_config_hash, compute_content_hash, CacheEngine, DEFAULT_CACHE_PATH,
 };
-use archon_core::config::{discover, ArchonConfig};
+use archon_core::config::{find_config_file, from_file, ArchonConfig};
 use archon_core::graph::{CodeGraph, CodeGraphBuilder};
 use archon_core::rules::RuleEngine;
 use archon_parser::languages::{
@@ -61,6 +61,38 @@ impl DocumentBuffer {
             last_parsed_version: None,
         }
     }
+}
+
+/// Snapshot of `ServerState` inputs required to run a workspace scan off-lock.
+#[derive(Debug)]
+pub struct WorkspaceScanSnapshot {
+    /// Workspace root directory.
+    pub root: PathBuf,
+    /// Existing loaded configuration, if any.
+    pub config: Option<ArchonConfig>,
+    /// Open in-memory document contents keyed by relative path.
+    pub open_docs: HashMap<String, String>,
+    /// Open document versions keyed by relative path at snapshot time.
+    pub open_doc_versions: HashMap<String, i32>,
+    /// Existing cache engine moved out for reuse during scan.
+    pub cache: Option<CacheEngine>,
+}
+
+/// Output produced by an off-lock workspace scan.
+#[derive(Debug)]
+pub struct WorkspaceScanOutput {
+    /// Effective configuration used for the scan.
+    pub config: ArchonConfig,
+    /// Rebuilt architectural dependency graph.
+    pub graph: CodeGraph,
+    /// Rule engine populated with file suppressions.
+    pub engine: RuleEngine,
+    /// Updated cache engine.
+    pub cache: Option<CacheEngine>,
+    /// Discovered workspace source files (relative paths).
+    pub discovered_files: HashSet<String>,
+    /// Open document versions reflected in this scan.
+    pub snapshot_doc_versions: HashMap<String, i32>,
 }
 
 /// Global server state managing open documents, active configuration, code graph, and rules.
@@ -128,11 +160,12 @@ impl ServerState {
     }
 
     /// Loads active `ArchonConfig` from the workspace or default fallback.
+    ///
+    /// Returns `Ok(ArchonConfig::default())` when no config file exists, and returns `Err`
+    /// if a discovered config file fails to parse or validate.
     pub fn load_config(&mut self) -> Result<ArchonConfig> {
         let config = if let Some(ref root) = self.workspace_root {
-            discover(root)
-                .map(|(cfg, _)| cfg)
-                .unwrap_or_else(|_| ArchonConfig::default())
+            load_config_from_root(root)?
         } else {
             ArchonConfig::default()
         };
@@ -158,21 +191,32 @@ impl ServerState {
         Ok(config)
     }
 
-    /// Performs a full workspace scan over source files, populating the `CodeGraph` and `RuleEngine`.
-    pub fn scan_workspace(&mut self) -> Result<()> {
-        let root = match self.workspace_root.clone() {
-            Some(r) => r,
-            None => {
-                self.scan_completed = true;
-                return Ok(());
-            }
+    /// Captures a snapshot of state inputs so a workspace scan can run off-lock.
+    pub fn scan_snapshot(&mut self) -> Option<WorkspaceScanSnapshot> {
+        let root = self.workspace_root.clone()?;
+        let mut open_docs = HashMap::with_capacity(self.documents.len());
+        let mut open_doc_versions = HashMap::with_capacity(self.documents.len());
+        for buf in self.documents.values() {
+            open_docs.insert(buf.rel_path.clone(), buf.text.clone());
+            open_doc_versions.insert(buf.rel_path.clone(), buf.version);
+        }
+        Some(WorkspaceScanSnapshot {
+            root,
+            config: self.config.clone(),
+            open_docs,
+            open_doc_versions,
+            cache: self.cache.take(),
+        })
+    }
+
+    /// Executes a workspace scan using the provided snapshot without holding any state lock.
+    pub fn perform_workspace_scan(snapshot: WorkspaceScanSnapshot) -> Result<WorkspaceScanOutput> {
+        let root = snapshot.root;
+        let config = match snapshot.config {
+            Some(c) => c,
+            None => load_config_from_root(&root)?,
         };
 
-        if self.config.is_none() {
-            let _ = self.load_config();
-        }
-
-        let config = self.config.clone().unwrap_or_default();
         let files = discover_source_files(&root, &config.ignore)?;
 
         let mut engine = RuleEngine::new(config.clone())
@@ -180,7 +224,7 @@ impl ServerState {
 
         let mut builder = CodeGraphBuilder::new();
 
-        let mut cache_engine = self.cache.take().or_else(|| {
+        let mut cache_engine = snapshot.cache.or_else(|| {
             compute_config_hash(&config).ok().map(|config_hash| {
                 let cache_path = root.join(DEFAULT_CACHE_PATH);
                 CacheEngine::load_from_disk(&cache_path, config_hash)
@@ -199,8 +243,9 @@ impl ServerState {
             discovered.insert(file.rel_path.clone());
 
             // If document is open in memory, prioritize its in-memory buffer
-            let content = if let Some(buf) = self.get_document_by_rel_path(&file.rel_path) {
-                buf.text.clone()
+            let open_text = snapshot.open_docs.get(&file.rel_path);
+            let content = if let Some(buf_text) = open_text {
+                buf_text.clone()
             } else {
                 match std::fs::read_to_string(&file.abs_path) {
                     Ok(c) => c,
@@ -216,12 +261,12 @@ impl ServerState {
             };
 
             // Ingest inline suppressions
-            engine.parse_file_suppressions(&file.rel_path, &content);
+            engine.replace_file_suppressions(&file.rel_path, &content);
 
             let content_hash = compute_content_hash(content.as_bytes());
 
             // Check cache hit if not open in memory
-            let is_open = self.get_document_by_rel_path(&file.rel_path).is_some();
+            let is_open = open_text.is_some();
             let mut cache_hit = false;
             if !is_open {
                 if let Some(ref mut cache) = cache_engine {
@@ -319,12 +364,48 @@ impl ServerState {
         let mut graph = builder.build();
         engine.assign_layers(&mut graph);
 
-        self.graph = graph;
-        self.engine = Some(engine);
-        self.cache = cache_engine;
-        self.discovered_files = discovered;
+        Ok(WorkspaceScanOutput {
+            config,
+            graph,
+            engine,
+            cache: cache_engine,
+            discovered_files: discovered,
+            snapshot_doc_versions: snapshot.open_doc_versions,
+        })
+    }
+
+    /// Swaps the output of an off-lock workspace scan into this state and replays any
+    /// open documents that were opened or updated while the scan was running.
+    pub fn apply_scan_output(&mut self, output: WorkspaceScanOutput) {
+        self.config = Some(output.config);
+        self.graph = output.graph;
+        self.engine = Some(output.engine);
+        self.cache = output.cache;
+        self.discovered_files = output.discovered_files;
         self.scan_completed = true;
 
+        let stale_uris: Vec<Url> = self
+            .documents
+            .values()
+            .filter(|buf| output.snapshot_doc_versions.get(&buf.rel_path) != Some(&buf.version))
+            .map(|buf| buf.uri.clone())
+            .collect();
+
+        for uri in stale_uris {
+            if let Err(e) = self.parse_document_internal(&uri) {
+                tracing::warn!("Failed to replay open document '{}' after scan: {}", uri, e);
+            }
+        }
+    }
+
+    /// Performs a full workspace scan over source files, populating the `CodeGraph` and `RuleEngine`.
+    pub fn scan_workspace(&mut self) -> Result<()> {
+        let Some(snapshot) = self.scan_snapshot() else {
+            self.scan_completed = true;
+            return Ok(());
+        };
+        let output = Self::perform_workspace_scan(snapshot)?;
+        self.apply_scan_output(output);
         Ok(())
     }
 
@@ -466,7 +547,7 @@ impl ServerState {
 
         // Update rule engine suppressions and re-assign layers
         if let Some(ref mut engine) = self.engine {
-            engine.parse_file_suppressions(&buffer.rel_path, &buffer.text);
+            engine.replace_file_suppressions(&buffer.rel_path, &buffer.text);
             engine.assign_layers(&mut self.graph);
         }
 
@@ -537,14 +618,18 @@ impl ServerState {
                         self.graph = builder.build();
 
                         if let Some(ref mut engine) = self.engine {
-                            engine.parse_file_suppressions(&buf.rel_path, &content);
+                            engine.replace_file_suppressions(&buf.rel_path, &content);
                             engine.assign_layers(&mut self.graph);
                         }
                     }
                 }
             } else {
-                // If file no longer exists, remove from graph
+                // If file no longer exists, remove from graph and suppressions
                 self.graph.remove_file_subgraph(&buf.rel_path);
+                if let Some(ref mut engine) = self.engine {
+                    engine.remove_file_suppressions(&buf.rel_path);
+                    engine.assign_layers(&mut self.graph);
+                }
             }
         }
 
@@ -572,6 +657,9 @@ impl ServerState {
                 FileChangeType::DELETED => {
                     self.graph.remove_file_subgraph(&rel_path);
                     self.discovered_files.remove(&rel_path);
+                    if let Some(ref mut engine) = self.engine {
+                        engine.remove_file_suppressions(&rel_path);
+                    }
                 }
                 FileChangeType::CREATED | FileChangeType::CHANGED
                     if !self.documents.contains_key(&event.uri) && path.exists() =>
@@ -616,7 +704,7 @@ impl ServerState {
                             self.graph = builder.build();
 
                             if let Some(ref mut engine) = self.engine {
-                                engine.parse_file_suppressions(&rel_path, &content);
+                                engine.replace_file_suppressions(&rel_path, &content);
                                 engine.assign_layers(&mut self.graph);
                             }
                             self.discovered_files.insert(rel_path);
@@ -628,8 +716,8 @@ impl ServerState {
         }
 
         if config_changed {
-            let _ = self.load_config();
-            let _ = self.scan_workspace();
+            self.load_config()?;
+            self.scan_workspace()?;
         }
 
         Ok(())
@@ -777,7 +865,10 @@ pub fn discover_source_files(
             .unwrap_or("")
             .to_lowercase();
         if is_supported_extension(&ext) {
-            let rel_path = root.file_name().unwrap().to_string_lossy().to_string();
+            let rel_path = root
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| root.to_string_lossy().replace('\\', "/"));
             files.push(DiscoveredFile {
                 abs_path: root.to_path_buf(),
                 rel_path,
@@ -824,7 +915,6 @@ fn walk_dir_recursive(
                     | ".venv"
                     | "venv"
                     | ".git"
-                    | ".agents"
                     | ".archon"
             ) {
                 continue;
@@ -957,6 +1047,21 @@ pub fn url_to_path(uri: &Url) -> Option<PathBuf> {
     } else {
         let path_str = uri.path().trim_start_matches('/');
         Some(PathBuf::from(path_str))
+    }
+}
+
+/// Loads an `ArchonConfig` from `root`, returning `Ok(ArchonConfig::default())` when no
+/// config file exists and returning an error if an existing config file fails to parse or validate.
+fn load_config_from_root(root: &Path) -> Result<ArchonConfig> {
+    if let Some(config_path) = find_config_file(root) {
+        from_file(&config_path).map_err(|e| {
+            anyhow::anyhow!(
+                "Failed to load Archon config '{}': {e}",
+                config_path.display()
+            )
+        })
+    } else {
+        Ok(ArchonConfig::default())
     }
 }
 

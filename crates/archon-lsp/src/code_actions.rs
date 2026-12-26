@@ -2,7 +2,7 @@
 //!
 //! Provides deterministic one-click quick-fixes directly from the editor's lightbulb menu:
 //! - **Facade Reroute Action**: Rewrites deep internal module imports to designated public package facades.
-//! - **Inline Ignore Action**: Inserts `// archon-ignore-line [rule-name]: [justification]` above offending lines.
+//! - **Inline Ignore Action**: Inserts `// archon-ignore-next-line [rule-name]: [justification]` above offending lines.
 //! - **Cycle Break Recommendation**: Offers architectural refactoring actions to extract shared types to a common layer.
 
 use std::collections::HashMap;
@@ -14,7 +14,10 @@ use archon_core::rules::public_api::{extract_package_root, get_internal_enclosin
 use archon_core::rules::violation::Violation;
 use tower_lsp::lsp_types::*;
 
-use crate::diagnostics::{violation_rule_id, violation_to_diagnostic, violation_to_lsp_range};
+use crate::diagnostics::{
+    byte_col_to_utf16, span_to_lsp_range_in_text, violation_rule_id, violation_to_diagnostic,
+    violation_to_lsp_range_in_text,
+};
 use crate::state::ServerState;
 
 /// Information extracted about an import specifier on an import statement line.
@@ -102,17 +105,17 @@ impl CodeActionProvider {
                     });
                     if let Some(step) = step {
                         if let Some(ref s) = step.span {
-                            crate::diagnostics::span_to_lsp_range(s)
+                            span_to_lsp_range_in_text(document_text, s)
                         } else if let Some(line) = step.line {
                             crate::diagnostics::coordinates_to_lsp_range(line, step.column)
                         } else {
-                            violation_to_lsp_range(violation)
+                            violation_to_lsp_range_in_text(document_text, violation)
                         }
                     } else {
-                        violation_to_lsp_range(violation)
+                        violation_to_lsp_range_in_text(document_text, violation)
                     }
                 }
-                _ => violation_to_lsp_range(violation),
+                _ => violation_to_lsp_range_in_text(document_text, violation),
             };
 
             // Requirement 5: Filter code actions to match the active cursor selection and diagnostic range
@@ -150,7 +153,8 @@ impl CodeActionProvider {
 
             // 3. Cycle Break Recommendations
             if matches!(violation, Violation::Cycle(_)) {
-                let cycle_actions = generate_cycle_break_action(uri, document_text, violation);
+                let cycle_actions =
+                    generate_cycle_break_action_for_path(uri, rel_path, document_text, violation);
                 for mut action in cycle_actions {
                     if let Some(ref diag) = diagnostic {
                         action.diagnostics = Some(vec![diag.clone()]);
@@ -217,7 +221,6 @@ pub fn generate_facade_reroute_action(
     let from_file = violation.file_path();
     let to_file = match violation {
         Violation::PublicApi(p) => p.to_file.as_deref()?,
-        Violation::Boundary(b) => b.to_file.as_deref()?,
         _ => return None,
     };
 
@@ -271,7 +274,7 @@ pub fn generate_facade_reroute_action(
     })
 }
 
-/// Generates an **Inline Ignore Action** inserting `// archon-ignore-line [rule-name]: [justification]`
+/// Generates an **Inline Ignore Action** inserting `// archon-ignore-next-line [rule-name]: [justification]`
 /// directly above the offending import line, respecting file indentation and comment styles.
 pub fn generate_inline_ignore_action(
     uri: &Url,
@@ -289,7 +292,7 @@ pub fn generate_inline_ignore_action(
     let rule_name = violation_rule_id(violation);
 
     let comment_text = format!(
-        "{}{} archon-ignore-line {}: temporary architectural exception\n",
+        "{}{} archon-ignore-next-line {}: temporary architectural exception\n",
         indent, comment_prefix, rule_name
     );
 
@@ -302,7 +305,7 @@ pub fn generate_inline_ignore_action(
     changes.insert(uri.clone(), vec![text_edit]);
 
     Some(CodeAction {
-        title: "Suppress with archon-ignore-line".to_string(),
+        title: "Suppress with archon-ignore-next-line".to_string(),
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: None,
         edit: Some(WorkspaceEdit {
@@ -323,18 +326,47 @@ pub fn generate_cycle_break_action(
     document_text: &str,
     violation: &Violation,
 ) -> Vec<CodeAction> {
+    generate_cycle_break_action_inner(uri, None, document_text, violation)
+}
+
+/// Generates **Cycle Break Recommendations** using the document's normalized relative workspace path.
+pub fn generate_cycle_break_action_for_path(
+    uri: &Url,
+    rel_path: &str,
+    document_text: &str,
+    violation: &Violation,
+) -> Vec<CodeAction> {
+    generate_cycle_break_action_inner(uri, Some(rel_path), document_text, violation)
+}
+
+fn generate_cycle_break_action_inner(
+    uri: &Url,
+    rel_path: Option<&str>,
+    document_text: &str,
+    violation: &Violation,
+) -> Vec<CodeAction> {
     let Violation::Cycle(ref c) = violation else {
         return Vec::new();
     };
 
     let mut actions = Vec::new();
-    let norm_doc_path = normalize_path(uri.path());
 
-    // Find line number in this file
-    let step = c
-        .steps
-        .iter()
-        .find(|s| s.from_file.as_deref().map(normalize_path).as_deref() == Some(&norm_doc_path));
+    // Find line number in this file by comparing normalized relative paths
+    let step = if let Some(rel) = rel_path {
+        let norm_rel = normalize_path(rel);
+        c.steps
+            .iter()
+            .find(|s| s.from_file.as_deref().map(normalize_path).as_deref() == Some(&norm_rel))
+    } else {
+        let norm_uri_path = normalize_path(uri.path());
+        c.steps.iter().find(|s| {
+            let Some(from) = s.from_file.as_deref() else {
+                return false;
+            };
+            let norm_from = normalize_path(from);
+            norm_uri_path == norm_from || norm_uri_path.ends_with(&format!("/{norm_from}"))
+        })
+    };
 
     let target_line = step
         .and_then(|s| s.line)
@@ -530,8 +562,8 @@ pub fn extract_import_specifier(line_str: &str, _file_ext: &str) -> Option<Impor
     }
 
     if let Some((start_quote, end_quote, q)) = quote_pos {
-        let start_col = (start_quote + 1) as u32;
-        let end_col = end_quote as u32;
+        let start_col = byte_col_to_utf16(line_str, start_quote + 1);
+        let end_col = byte_col_to_utf16(line_str, end_quote);
         let path = line_str[start_quote + 1..end_quote].to_string();
         return Some(ImportSpecifierInfo {
             start_col,
@@ -543,15 +575,15 @@ pub fn extract_import_specifier(line_str: &str, _file_ext: &str) -> Option<Impor
 
     // 2. Python unquoted imports: 'from <module> import ...' or 'import <module>'
     let trimmed = line_str.trim_start();
-    let leading_spaces = (line_str.len() - trimmed.len()) as u32;
+    let leading_bytes = line_str.len() - trimmed.len();
 
     if let Some(rest) = trimmed.strip_prefix("from ") {
         if let Some((module, _)) = rest.split_once(" import") {
             let mod_trimmed = module.trim();
             if let Some(pos) = line_str.find(mod_trimmed) {
                 return Some(ImportSpecifierInfo {
-                    start_col: pos as u32,
-                    end_col: (pos + mod_trimmed.len()) as u32,
+                    start_col: byte_col_to_utf16(line_str, pos),
+                    end_col: byte_col_to_utf16(line_str, pos + mod_trimmed.len()),
                     path: mod_trimmed.to_string(),
                     quote: None,
                 });
@@ -564,10 +596,10 @@ pub fn extract_import_specifier(line_str: &str, _file_ext: &str) -> Option<Impor
             .unwrap_or("")
             .trim_end_matches(';');
         if !module.is_empty() {
-            let start = leading_spaces + 7;
+            let start_byte = leading_bytes + 7;
             return Some(ImportSpecifierInfo {
-                start_col: start,
-                end_col: start + module.len() as u32,
+                start_col: byte_col_to_utf16(line_str, start_byte),
+                end_col: byte_col_to_utf16(line_str, start_byte + module.len()),
                 path: module.to_string(),
                 quote: None,
             });
@@ -583,8 +615,8 @@ pub fn extract_import_specifier(line_str: &str, _file_ext: &str) -> Option<Impor
         if !path.is_empty() {
             if let Some(pos) = line_str.find(path) {
                 return Some(ImportSpecifierInfo {
-                    start_col: pos as u32,
-                    end_col: (pos + path.len()) as u32,
+                    start_col: byte_col_to_utf16(line_str, pos),
+                    end_col: byte_col_to_utf16(line_str, pos + path.len()),
                     path: path.to_string(),
                     quote: None,
                 });
@@ -602,8 +634,48 @@ pub fn compute_facade_import_path(
     target_facade: &str,
 ) -> String {
     let old_path = &specifier.path;
+    let from_ext = Path::new(from_file)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
 
-    // Pattern 1: Path contains internal directory (e.g. "./internal/helper" or "../core/src/internal/crypto")
+    // Language-aware handling for non-JS/TS files so we never emit `index.ts` / `index.js`
+    match from_ext.as_str() {
+        "py" | "pyi" => {
+            if let Some((base, _)) = old_path.split_once("._") {
+                return base.to_string();
+            }
+            if let Some((base, _)) = old_path.split_once(".internal") {
+                return base.to_string();
+            }
+            return old_path.to_string();
+        }
+        "rs" => {
+            if let Some((crate_root, _)) = old_path.split_once("::") {
+                return crate_root.to_string();
+            }
+            return old_path.to_string();
+        }
+        "go" => {
+            if let Some(pos) = old_path.find("/internal/") {
+                return old_path[..pos].to_string();
+            }
+            let norm = normalize_path(target_facade);
+            if !norm.is_empty()
+                && !norm.ends_with(".ts")
+                && !norm.ends_with(".tsx")
+                && !norm.ends_with(".js")
+                && !norm.ends_with(".jsx")
+            {
+                return norm;
+            }
+            return old_path.to_string();
+        }
+        _ => {}
+    }
+
+    // JS/TS Pattern 1: Path contains internal directory (e.g. "./internal/helper" or "../core/src/internal/crypto")
     if let Some(pos) = old_path
         .find("/internal/")
         .or_else(|| old_path.find("internal/"))
@@ -622,28 +694,16 @@ pub fn compute_facade_import_path(
 
         let facade_leaf = match ext {
             Some("ts") => "index.ts",
+            Some("tsx") => "index.tsx",
             Some("js") => "index.js",
+            Some("jsx") => "index.jsx",
             _ => "index",
         };
 
         return format!("{}{}", base_prefix, facade_leaf);
     }
 
-    // Pattern 2: Python private module import (e.g. "services.auth._internal" -> "services.auth")
-    if specifier.quote.is_none() && old_path.contains("._") {
-        if let Some((base, _)) = old_path.split_once("._") {
-            return base.to_string();
-        }
-    }
-
-    // Pattern 3: Rust use deep path (e.g. "storage::raw_block" -> "storage")
-    if specifier.quote.is_none() && old_path.contains("::") {
-        if let Some((crate_root, _)) = old_path.split_once("::") {
-            return crate_root.to_string();
-        }
-    }
-
-    // Pattern 4: General relative path computation between from_file and target_facade
+    // General relative path computation between from_file and target_facade for JS/TS
     let rel = compute_relative_path(from_file, target_facade);
 
     // Preserve original extension style (if user wrote .ts, keep .ts; if extensionless, stay extensionless)
@@ -723,10 +783,11 @@ pub fn compute_relative_path(from_file: &str, target_file: &str) -> String {
 
 /// Detects the leading indentation string of a line.
 pub fn detect_line_indentation(line: &str) -> String {
-    let indent_len = line
+    let indent_len: usize = line
         .chars()
         .take_while(|c| c.is_whitespace() && *c != '\n' && *c != '\r')
-        .count();
+        .map(|c| c.len_utf8())
+        .sum();
     line[..indent_len].to_string()
 }
 
@@ -863,5 +924,67 @@ mod tests {
             &Range::new(Position::new(0, 0), Position::new(0, 0)),
             &diag_range
         ));
+    }
+
+    #[test]
+    fn test_detect_line_indentation_unicode_whitespace() {
+        assert_eq!(
+            detect_line_indentation("\u{00A0}\u{3000}import x"),
+            "\u{00A0}\u{3000}"
+        );
+    }
+
+    #[test]
+    fn test_compute_facade_import_path_non_js_languages() {
+        let go_spec = ImportSpecifierInfo {
+            start_col: 0,
+            end_col: 32,
+            path: "github.com/acme/svc/internal/db".to_string(),
+            quote: Some('"'),
+        };
+        assert_eq!(
+            compute_facade_import_path("cmd/main.go", &go_spec, "github.com/acme/svc"),
+            "github.com/acme/svc"
+        );
+
+        let rs_spec = ImportSpecifierInfo {
+            start_col: 0,
+            end_col: 18,
+            path: "storage::raw_block".to_string(),
+            quote: None,
+        };
+        assert_eq!(
+            compute_facade_import_path("src/lib.rs", &rs_spec, "src/storage/mod.rs"),
+            "storage"
+        );
+
+        let py_spec = ImportSpecifierInfo {
+            start_col: 0,
+            end_col: 23,
+            path: "services.auth._internal".to_string(),
+            quote: None,
+        };
+        assert_eq!(
+            compute_facade_import_path("src/app.py", &py_spec, "src/services/auth/__init__.py"),
+            "services.auth"
+        );
+    }
+
+    #[test]
+    fn test_facade_reroute_skips_boundary_violation() {
+        let uri = Url::parse("file:///workspace/src/domain/a.ts").unwrap();
+        let violation = Violation::Boundary(
+            archon_core::rules::violation::BoundaryViolation::new(
+                "domain",
+                "infra",
+                "src/domain/a.ts",
+                archon_core::config::RuleSeverity::Error,
+                "forbidden",
+            )
+            .with_to_file("src/infra/internal/db.ts")
+            .with_coordinates(1, 1),
+        );
+        let text = "import { Db } from '../infra/internal/db';\n";
+        assert!(generate_facade_reroute_action(&uri, text, &violation, None, None).is_none());
     }
 }

@@ -3,8 +3,8 @@
 //! Verifies:
 //! - Facade Reroute Action: calculates target package's public entry point and generates
 //!   a clean `WorkspaceEdit` rewriting deep internal imports to the public facade.
-//! - Inline Ignore Action: generates a `WorkspaceEdit` inserting `// archon-ignore-line [rule]: [reason]`
-//!   (or `# archon-ignore-line ...` for Python) directly above the offending line, respecting indentation.
+//! - Inline Ignore Action: generates a `WorkspaceEdit` inserting `// archon-ignore-next-line [rule]: [reason]`
+//!   (or `# archon-ignore-next-line ...` for Python) directly above the offending line, respecting indentation.
 //! - Cycle Break Recommendation: provides diagnostic refactoring actions proposing extraction
 //!   of shared types or decoupling at suggested break points.
 //! - Cursor Range Proximity Filtering: code actions appear only when cursor is on or adjacent to active diagnostics.
@@ -326,13 +326,13 @@ async fn test_inline_ignore_inserts_well_formed_comment_above_line() {
         .iter()
         .find_map(|a| match a {
             CodeActionOrCommand::CodeAction(ca)
-                if ca.title == "Suppress with archon-ignore-line" =>
+                if ca.title == "Suppress with archon-ignore-next-line" =>
             {
                 Some(ca)
             }
             _ => None,
         })
-        .expect("Expected 'Suppress with archon-ignore-line' action");
+        .expect("Expected 'Suppress with archon-ignore-next-line' action");
 
     assert_eq!(ignore_action.kind, Some(CodeActionKind::QUICKFIX));
 
@@ -341,7 +341,7 @@ async fn test_inline_ignore_inserts_well_formed_comment_above_line() {
         apply_workspace_edit_for_uri(domain_code, edit, &project.url_for("src/domain/service.ts"));
 
     // Expected: 4 spaces indentation matching the import line, placed directly above line 0
-    let expected = "    // archon-ignore-line domain-not-import-infra: temporary architectural exception\n    import { RawDb } from '../infra/db';\n\nexport class OrderService {}\n";
+    let expected = "    // archon-ignore-next-line domain-not-import-infra: temporary architectural exception\n    import { RawDb } from '../infra/db';\n\nexport class OrderService {}\n";
     assert_eq!(result, expected);
 }
 
@@ -406,19 +406,19 @@ async fn test_inline_ignore_python_comment_style() {
         .iter()
         .find_map(|a| match a {
             CodeActionOrCommand::CodeAction(ca)
-                if ca.title == "Suppress with archon-ignore-line" =>
+                if ca.title == "Suppress with archon-ignore-next-line" =>
             {
                 Some(ca)
             }
             _ => None,
         })
-        .expect("Expected 'Suppress with archon-ignore-line' action");
+        .expect("Expected 'Suppress with archon-ignore-next-line' action");
 
     let edit = ignore_action.edit.as_ref().unwrap();
     let result =
         apply_workspace_edit_for_uri(py_code, edit, &project.url_for("src/domain/service.py"));
 
-    let expected = "    # archon-ignore-line domain-not-import-infra: temporary architectural exception\n    from ..infra.db import Database\n\ndef handle_order(): pass\n";
+    let expected = "    # archon-ignore-next-line domain-not-import-infra: temporary architectural exception\n    from ..infra.db import Database\n\ndef handle_order(): pass\n";
     assert_eq!(result, expected);
 }
 
@@ -686,11 +686,11 @@ async fn test_jsonrpc_code_action_wire_transport() {
     assert!(!action_list.is_empty());
 
     let has_ignore_action = action_list.iter().any(|a| match a {
-        CodeActionOrCommand::CodeAction(ca) => ca.title == "Suppress with archon-ignore-line",
+        CodeActionOrCommand::CodeAction(ca) => ca.title == "Suppress with archon-ignore-next-line",
         _ => false,
     });
     assert!(
         has_ignore_action,
-        "Expected 'Suppress with archon-ignore-line' in response"
+        "Expected 'Suppress with archon-ignore-next-line' in response"
     );
 }
