@@ -8,7 +8,7 @@ pub mod bridge;
 
 use std::collections::HashMap;
 
-use archon_core::config::{from_json_str, ArchonConfig};
+use archon_core::config::{from_str_auto, ArchonConfig};
 use archon_core::graph::{
     CodeGraph, CodeGraphBuilder, CycleDetector, ExportOptions, GraphExporter, ImpactAnalyzer,
 };
@@ -17,7 +17,7 @@ use archon_core::{DetectedCycle, Violation};
 use wasm_bindgen::prelude::*;
 
 use crate::bridge::{
-    cycles_to_js, impact_to_js, parse_file_content, to_js_error, violations_to_js,
+    cycles_to_js, impact_to_js, parse_file_content, to_js_error, violations_to_js, ParsedFile,
 };
 
 /// Returns the Archon core version.
@@ -32,6 +32,8 @@ pub fn archon_version() -> String {
 pub struct WasmArchon {
     /// In-memory virtual file system storing canonical relative paths and file contents.
     virtual_files: HashMap<String, String>,
+    /// Cached per-file parsed entities and resolved dependencies to avoid re-parsing unchanged files.
+    parsed_cache: HashMap<String, ParsedFile>,
     /// Active declarative Archon configuration.
     config: Option<ArchonConfig>,
     /// Precomputed architectural rule engine.
@@ -49,19 +51,20 @@ impl WasmArchon {
         let engine = RuleEngine::new(default_config.clone()).ok();
         Self {
             virtual_files: HashMap::new(),
+            parsed_cache: HashMap::new(),
             config: Some(default_config),
             engine,
             graph: CodeGraph::new(),
         }
     }
 
-    /// Loads and validates an `archon.config.json` configuration string.
+    /// Loads and validates an `archon.config.json` or `archon.config.yaml` configuration string.
     ///
     /// Initializes the `RuleEngine`, precomputes boundary constraint matrices,
     /// and refreshes layer classifications across all files in the virtual workspace.
     #[wasm_bindgen]
-    pub fn load_config(&mut self, config_json: &str) -> Result<(), JsValue> {
-        let config = from_json_str(config_json).map_err(to_js_error)?;
+    pub fn load_config(&mut self, config_str: &str) -> Result<(), JsValue> {
+        let config = from_str_auto(config_str).map_err(to_js_error)?;
         let engine = RuleEngine::new(config.clone()).map_err(to_js_error)?;
         self.config = Some(config);
         self.engine = Some(engine);
@@ -77,7 +80,19 @@ impl WasmArchon {
     #[wasm_bindgen]
     pub fn add_file(&mut self, path: &str, content: &str) -> Result<(), JsValue> {
         let norm_path = normalize_path(path);
-        self.virtual_files.insert(norm_path, content.to_string());
+        let is_new_path = !self.virtual_files.contains_key(&norm_path);
+        self.virtual_files
+            .insert(norm_path.clone(), content.to_string());
+        if let Some(engine) = self.engine.as_mut() {
+            engine.replace_file_suppressions(&norm_path, content);
+        }
+        if is_new_path {
+            // A newly added file can change import resolution for previously unresolved imports
+            self.parsed_cache.clear();
+        } else {
+            let parsed = parse_file_content(&norm_path, content, &self.virtual_files);
+            self.parsed_cache.insert(norm_path, parsed);
+        }
         self.rebuild_workspace()?;
         Ok(())
     }
@@ -86,7 +101,13 @@ impl WasmArchon {
     #[wasm_bindgen]
     pub fn remove_file(&mut self, path: &str) -> Result<(), JsValue> {
         let norm_path = normalize_path(path);
-        self.virtual_files.remove(&norm_path);
+        let removed = self.virtual_files.remove(&norm_path).is_some();
+        if let Some(engine) = self.engine.as_mut() {
+            engine.remove_file_suppressions(&norm_path);
+        }
+        if removed {
+            self.parsed_cache.remove(&norm_path);
+        }
         self.rebuild_workspace()?;
         Ok(())
     }
@@ -173,29 +194,29 @@ impl Default for WasmArchon {
 }
 
 impl WasmArchon {
-    /// Internal routine rebuilding the code graph and refreshing suppressions from all virtual files.
+    /// Internal routine rebuilding the code graph and refreshing suppressions from cached parsed files.
     fn rebuild_workspace(&mut self) -> Result<(), JsValue> {
         let file_count = self.virtual_files.len();
         let mut builder = CodeGraphBuilder::with_capacity(file_count * 4, file_count * 4);
 
-        if let Some(engine) = self.engine.as_mut() {
-            engine.clear_suppressions();
-        }
-
         // Deterministic iteration order by sorting paths
-        let mut paths: Vec<&String> = self.virtual_files.keys().collect();
+        let mut paths: Vec<String> = self.virtual_files.keys().cloned().collect();
         paths.sort();
 
-        for path in paths {
+        for path in &paths {
             let content = &self.virtual_files[path];
 
-            // Parse file-level and inline suppression directives
+            // Ensure suppression directives exist (e.g. after load_config recreated RuleEngine)
             if let Some(engine) = self.engine.as_mut() {
-                engine.parse_file_suppressions(path, content);
+                engine.replace_file_suppressions(path, content);
             }
 
-            // In-memory polyglot entity and import dependency parsing
-            let parsed = parse_file_content(path, content, &self.virtual_files);
+            // Reuse cached parse result when unchanged
+            let parsed = self
+                .parsed_cache
+                .entry(path.clone())
+                .or_insert_with(|| parse_file_content(path, content, &self.virtual_files));
+
             builder
                 .ingest_file(path, &parsed.entities, &parsed.dependencies, None)
                 .map_err(to_js_error)?;
@@ -276,7 +297,8 @@ mod tests {
             }
         ],
         "cycles": {
-            "mode": "error",
+            "enabled": true,
+            "severity": "error",
             "max_depth": 10
         }
     }"#;
@@ -457,5 +479,36 @@ mod tests {
         assert!(archon.evaluate_rules().is_ok());
         let violations = archon.evaluate_violations();
         assert!(violations.is_empty(), "Violation should be suppressed");
+    }
+
+    #[test]
+    fn test_wasm_archon_load_yaml_config() {
+        let yaml_config = r#"
+version: "1"
+layers:
+  - name: domain
+    patterns: ["src/domain/**"]
+  - name: infra
+    patterns: ["src/infra/**"]
+rules:
+  - name: domain-isolation
+    from: domain
+    deny: ["infra"]
+    severity: error
+"#;
+        let mut archon = WasmArchon::new();
+        archon
+            .load_config(yaml_config)
+            .expect("YAML load_config failed");
+        archon
+            .add_file("src/infra/db.ts", "export class Db {}")
+            .unwrap();
+        archon
+            .add_file(
+                "src/domain/svc.ts",
+                "import { Db } from '../infra/db';\nexport class Svc {}",
+            )
+            .unwrap();
+        assert_eq!(archon.evaluate_violations().len(), 1);
     }
 }

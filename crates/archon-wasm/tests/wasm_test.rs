@@ -38,7 +38,8 @@ const ARCHON_CONFIG: &str = r#"{
         }
     ],
     "cycles": {
-        "mode": "error",
+        "enabled": true,
+        "severity": "error",
         "max_depth": 10
     }
 }"#;

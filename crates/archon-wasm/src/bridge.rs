@@ -252,15 +252,67 @@ fn extract_identifier(s: &str) -> Option<&str> {
     if trimmed.is_empty() {
         return None;
     }
-    let len = trimmed
+    let byte_len: usize = trimmed
         .chars()
         .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
-        .count();
-    if len > 0 {
-        Some(&trimmed[..len])
+        .map(|c| c.len_utf8())
+        .sum();
+    if byte_len > 0 {
+        Some(&trimmed[..byte_len])
     } else {
         None
     }
+}
+
+/// Finds `pattern` in `line` outside quoted string literals and trailing line comments.
+fn find_code_substring(line: &str, pattern: &str) -> Option<usize> {
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut chars = line.char_indices().peekable();
+
+    while let Some((idx, ch)) = chars.next() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+
+        if ch == '/' && chars.peek().is_some_and(|&(_, next)| next == '/') {
+            return None;
+        }
+        if ch == '"' || ch == '\'' || ch == '`' {
+            in_quote = Some(ch);
+            continue;
+        }
+        if line[idx..].starts_with(pattern) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Finds the 1-based column of `name` occurring after `keyword` in `line`.
+fn find_name_col_after_keyword(line: &str, keyword: &str, name: &str) -> usize {
+    if let Some(kw_idx) = line.find(keyword) {
+        let search_start = kw_idx + keyword.len();
+        if let Some(rel) = line[search_start..].find(name) {
+            return search_start + rel + 1;
+        }
+    }
+    line.find(name).unwrap_or(0) + 1
+}
+
+/// Strips a trailing `\r\n` or `\n` from a `split_inclusive('\n')` segment, returning `(line, raw_len)`.
+fn split_line_and_len(raw_line: &str) -> (&str, usize) {
+    let raw_len = raw_line.len();
+    let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    (line, raw_len)
 }
 
 /// Fast in-memory parser for TypeScript, JavaScript, TSX, JSX, MJS, and CJS source code.
@@ -275,7 +327,8 @@ fn parse_typescript_like(
     let mut byte_offset = 0;
     let mut pending_multiline_import: Option<(String, usize, usize)> = None;
 
-    for (line_idx, line) in content.lines().enumerate() {
+    for (line_idx, raw_line) in content.split_inclusive('\n').enumerate() {
+        let (line, raw_len) = split_line_and_len(raw_line);
         let line_num = line_idx + 1;
         let line_len = line.len();
         let trimmed = line.trim();
@@ -308,7 +361,7 @@ fn parse_typescript_like(
             } else {
                 pending_multiline_import = Some((accumulated, start_line, start_col));
             }
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
@@ -318,7 +371,7 @@ fn parse_typescript_like(
             || trimmed.starts_with("/*")
             || trimmed.starts_with('*')
         {
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
@@ -370,7 +423,7 @@ fn parse_typescript_like(
         }
 
         // 3. Dynamic imports `import('...')`
-        if let Some(dyn_idx) = line.find("import(") {
+        if let Some(dyn_idx) = find_code_substring(line, "import(") {
             if let Some((target, start_col, end_col)) = extract_quoted_string(line, dyn_idx + 7) {
                 let span = Span::new(
                     Position::new(
@@ -386,7 +439,7 @@ fn parse_typescript_like(
         }
 
         // 4. CommonJS `require('...')`
-        if let Some(req_idx) = line.find("require(") {
+        if let Some(req_idx) = find_code_substring(line, "require(") {
             if let Some((target, start_col, end_col)) = extract_quoted_string(line, req_idx + 8) {
                 let span = Span::new(
                     Position::new(
@@ -412,32 +465,32 @@ fn parse_typescript_like(
             trimmed
         };
 
-        let entity_match: Option<(&str, EntityKind)> =
+        let entity_match: Option<(&str, &str, EntityKind)> =
             if let Some(rest) = decl_slice.strip_prefix("class ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Class))
+                extract_identifier(rest).map(|id| ("class ", id, EntityKind::Class))
             } else if let Some(rest) = decl_slice.strip_prefix("interface ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Interface))
+                extract_identifier(rest).map(|id| ("interface ", id, EntityKind::Interface))
             } else if let Some(rest) = decl_slice.strip_prefix("type ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Interface))
+                extract_identifier(rest).map(|id| ("type ", id, EntityKind::Interface))
             } else if let Some(rest) = decl_slice.strip_prefix("enum ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Enum))
+                extract_identifier(rest).map(|id| ("enum ", id, EntityKind::Enum))
             } else if let Some(rest) = decl_slice.strip_prefix("function ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Function))
+                extract_identifier(rest).map(|id| ("function ", id, EntityKind::Function))
             } else if let Some(rest) = decl_slice.strip_prefix("async function ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Function))
+                extract_identifier(rest).map(|id| ("async function ", id, EntityKind::Function))
             } else if let Some(rest) = decl_slice.strip_prefix("const ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Variable))
+                extract_identifier(rest).map(|id| ("const ", id, EntityKind::Variable))
             } else if let Some(rest) = decl_slice.strip_prefix("let ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Variable))
+                extract_identifier(rest).map(|id| ("let ", id, EntityKind::Variable))
             } else if let Some(rest) = decl_slice.strip_prefix("var ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Variable))
+                extract_identifier(rest).map(|id| ("var ", id, EntityKind::Variable))
             } else {
                 None
             };
 
-        if let Some((name, kind)) = entity_match {
+        if let Some((kw, name, kind)) = entity_match {
             if !name.is_empty() {
-                let col = line.find(name).unwrap_or(0) + 1;
+                let col = find_name_col_after_keyword(line, kw, name);
                 let span = Span::new(
                     Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                     Position::new(
@@ -456,7 +509,7 @@ fn parse_typescript_like(
             }
         }
 
-        byte_offset += line_len + 1;
+        byte_offset += raw_len;
     }
 
     ParsedFile {
@@ -478,7 +531,8 @@ fn parse_python(
     let mut in_type_checking = false;
     let mut type_checking_indent = 0;
 
-    for (line_idx, line) in content.lines().enumerate() {
+    for (line_idx, raw_line) in content.split_inclusive('\n').enumerate() {
+        let (line, raw_len) = split_line_and_len(raw_line);
         let line_num = line_idx + 1;
         let line_len = line.len();
         let trimmed = line.trim();
@@ -493,13 +547,13 @@ fn parse_python(
         {
             in_type_checking = true;
             type_checking_indent = indent;
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
         // Skip comments and empty lines
         if trimmed.is_empty() || trimmed.starts_with('#') {
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
@@ -526,7 +580,7 @@ fn parse_python(
             for item in mod_part.split(',') {
                 let single_mod = item.split_whitespace().next().unwrap_or("").trim();
                 if !single_mod.is_empty() {
-                    let col = line.find(single_mod).unwrap_or(0) + 1;
+                    let col = find_name_col_after_keyword(line, "import ", single_mod);
                     let span = Span::new(
                         Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                         Position::new(
@@ -547,30 +601,30 @@ fn parse_python(
         }
 
         // 2. Entities: classes and functions
-        let entity_match: Option<(&str, EntityKind)> =
+        let entity_match: Option<(&str, &str, EntityKind)> =
             if let Some(rest) = trimmed.strip_prefix("class ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Class))
+                extract_identifier(rest).map(|id| ("class ", id, EntityKind::Class))
             } else if let Some(rest) = trimmed.strip_prefix("def ") {
                 let kind = if indent > 0 {
                     EntityKind::Method
                 } else {
                     EntityKind::Function
                 };
-                extract_identifier(rest).map(|id| (id, kind))
+                extract_identifier(rest).map(|id| ("def ", id, kind))
             } else if let Some(rest) = trimmed.strip_prefix("async def ") {
                 let kind = if indent > 0 {
                     EntityKind::Method
                 } else {
                     EntityKind::Function
                 };
-                extract_identifier(rest).map(|id| (id, kind))
+                extract_identifier(rest).map(|id| ("async def ", id, kind))
             } else {
                 None
             };
 
-        if let Some((name, kind)) = entity_match {
+        if let Some((kw, name, kind)) = entity_match {
             if !name.is_empty() {
-                let col = line.find(name).unwrap_or(0) + 1;
+                let col = find_name_col_after_keyword(line, kw, name);
                 let span = Span::new(
                     Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                     Position::new(
@@ -589,7 +643,7 @@ fn parse_python(
             }
         }
 
-        byte_offset += line_len + 1;
+        byte_offset += raw_len;
     }
 
     ParsedFile {
@@ -606,15 +660,15 @@ fn parse_go(file_path: &str, content: &str, virtual_files: &HashMap<String, Stri
     let mut byte_offset = 0;
     let mut in_import_block = false;
 
-    for (line_idx, line) in content.lines().enumerate() {
+    for (line_idx, raw_line) in content.split_inclusive('\n').enumerate() {
+        let (line, raw_len) = split_line_and_len(raw_line);
         let line_num = line_idx + 1;
-        let line_len = line.len();
         let trimmed = line.trim();
 
         if in_import_block {
             if trimmed == ")" {
                 in_import_block = false;
-                byte_offset += line_len + 1;
+                byte_offset += raw_len;
                 continue;
             }
             if let Some((target, start_col, end_col)) = extract_quoted_string(line, 0) {
@@ -629,13 +683,13 @@ fn parse_go(file_path: &str, content: &str, virtual_files: &HashMap<String, Stri
                 let resolved = resolve_import_path(file_path, &target, virtual_files);
                 dependencies.push((resolved, DependencyKind::RuntimeImport, Some(span)));
             }
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
         if trimmed == "import (" {
             in_import_block = true;
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
@@ -655,19 +709,19 @@ fn parse_go(file_path: &str, content: &str, virtual_files: &HashMap<String, Stri
         }
 
         // Entities: functions, methods, structs, interfaces
-        let entity_match: Option<(&str, EntityKind)> =
+        let entity_match: Option<(&str, &str, EntityKind)> =
             if let Some(rest) = trimmed.strip_prefix("func ") {
                 let after_func = rest.trim_start();
                 if let Some(after_paren) = after_func.strip_prefix('(') {
                     // Method with receiver: `func (r *Recv) MethodName(...)`
                     if let Some(close_paren) = after_paren.find(')') {
                         extract_identifier(&after_paren[close_paren + 1..])
-                            .map(|id| (id, EntityKind::Method))
+                            .map(|id| (") ", id, EntityKind::Method))
                     } else {
                         None
                     }
                 } else {
-                    extract_identifier(after_func).map(|id| (id, EntityKind::Function))
+                    extract_identifier(after_func).map(|id| ("func ", id, EntityKind::Function))
                 }
             } else if let Some(rest) = trimmed.strip_prefix("type ") {
                 let after_type = rest.trim_start();
@@ -678,7 +732,7 @@ fn parse_go(file_path: &str, content: &str, virtual_files: &HashMap<String, Stri
                     } else {
                         EntityKind::Struct
                     };
-                    Some((id, kind))
+                    Some(("type ", id, kind))
                 } else {
                     None
                 }
@@ -686,9 +740,9 @@ fn parse_go(file_path: &str, content: &str, virtual_files: &HashMap<String, Stri
                 None
             };
 
-        if let Some((name, kind)) = entity_match {
+        if let Some((kw, name, kind)) = entity_match {
             if !name.is_empty() {
-                let col = line.find(name).unwrap_or(0) + 1;
+                let col = find_name_col_after_keyword(line, kw, name);
                 let span = Span::new(
                     Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                     Position::new(
@@ -707,7 +761,7 @@ fn parse_go(file_path: &str, content: &str, virtual_files: &HashMap<String, Stri
             }
         }
 
-        byte_offset += line_len + 1;
+        byte_offset += raw_len;
     }
 
     ParsedFile {
@@ -727,9 +781,9 @@ fn parse_rust(
 
     let mut byte_offset = 0;
 
-    for (line_idx, line) in content.lines().enumerate() {
+    for (line_idx, raw_line) in content.split_inclusive('\n').enumerate() {
+        let (line, raw_len) = split_line_and_len(raw_line);
         let line_num = line_idx + 1;
-        let line_len = line.len();
         let trimmed = line.trim();
 
         // Skip comments and empty lines
@@ -738,7 +792,7 @@ fn parse_rust(
             || trimmed.starts_with("/*")
             || trimmed.starts_with('*')
         {
-            byte_offset += line_len + 1;
+            byte_offset += raw_len;
             continue;
         }
 
@@ -760,7 +814,7 @@ fn parse_rust(
             };
 
             if !target_mod.is_empty() {
-                let col = line.find(target_mod).unwrap_or(0) + 1;
+                let col = find_name_col_after_keyword(line, "use ", target_mod);
                 let span = Span::new(
                     Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                     Position::new(
@@ -780,7 +834,7 @@ fn parse_rust(
             };
             let mod_name = mod_part.trim_end_matches(';').trim();
             if let Some(name) = extract_identifier(mod_name) {
-                let col = line.find(name).unwrap_or(0) + 1;
+                let col = find_name_col_after_keyword(line, "mod ", name);
                 let span = Span::new(
                     Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                     Position::new(
@@ -810,26 +864,26 @@ fn parse_rust(
             trimmed
         };
 
-        let entity_match: Option<(&str, EntityKind)> =
+        let entity_match: Option<(&str, &str, EntityKind)> =
             if let Some(rest) = decl_slice.strip_prefix("struct ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Struct))
+                extract_identifier(rest).map(|id| ("struct ", id, EntityKind::Struct))
             } else if let Some(rest) = decl_slice.strip_prefix("enum ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Enum))
+                extract_identifier(rest).map(|id| ("enum ", id, EntityKind::Enum))
             } else if let Some(rest) = decl_slice.strip_prefix("trait ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Interface))
+                extract_identifier(rest).map(|id| ("trait ", id, EntityKind::Interface))
             } else if let Some(rest) = decl_slice.strip_prefix("type ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Struct))
+                extract_identifier(rest).map(|id| ("type ", id, EntityKind::Struct))
             } else if let Some(rest) = decl_slice.strip_prefix("fn ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Function))
+                extract_identifier(rest).map(|id| ("fn ", id, EntityKind::Function))
             } else if let Some(rest) = decl_slice.strip_prefix("async fn ") {
-                extract_identifier(rest).map(|id| (id, EntityKind::Function))
+                extract_identifier(rest).map(|id| ("async fn ", id, EntityKind::Function))
             } else {
                 None
             };
 
-        if let Some((name, kind)) = entity_match {
+        if let Some((kw, name, kind)) = entity_match {
             if !name.is_empty() {
-                let col = line.find(name).unwrap_or(0) + 1;
+                let col = find_name_col_after_keyword(line, kw, name);
                 let span = Span::new(
                     Position::new(line_num, col, byte_offset + col.saturating_sub(1)),
                     Position::new(
@@ -850,11 +904,42 @@ fn parse_rust(
             }
         }
 
-        byte_offset += line_len + 1;
+        byte_offset += raw_len;
     }
 
     ParsedFile {
         entities,
         dependencies,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_identifier_unicode() {
+        assert_eq!(extract_identifier("café = 1;"), Some("café"));
+        assert_eq!(extract_identifier("  überValue: string"), Some("überValue"));
+        assert_eq!(extract_identifier("αβγ()"), Some("αβγ"));
+        assert_eq!(extract_identifier("   "), None);
+    }
+
+    #[test]
+    fn test_parse_typescript_utf8_and_crlf_and_strings() {
+        let mut files = HashMap::new();
+        let content =
+            "const café = 1;\r\nconst note = \"import('./fake')\";\r\nimport { A } from './a';\r\n";
+        files.insert("src/main.ts".to_string(), content.to_string());
+        files.insert("src/a.ts".to_string(), "export class A {}".to_string());
+
+        let parsed = parse_file_content("src/main.ts", content, &files);
+        assert!(parsed.entities.iter().any(|e| e.name == "café"));
+        assert_eq!(parsed.dependencies.len(), 1);
+        assert_eq!(parsed.dependencies[0].0, "src/a.ts");
+        let span = parsed.dependencies[0].2.unwrap();
+        assert_eq!(span.start.line, 3);
+        let expected_offset = "const café = 1;\r\nconst note = \"import('./fake')\";\r\n".len();
+        assert!(span.start.byte_offset >= expected_offset);
     }
 }
