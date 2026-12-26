@@ -1,0 +1,103 @@
+{
+  "$schema": "https://raw.githubusercontent.com/WantedChip/archon/main/crates/archon-core/schema/archon.schema.json",
+  "version": "1",
+  "root": ".",
+  "ignore": [
+    "**/node_modules/**",
+    "**/target/**",
+    "**/dist/**",
+    "**/.git/**",
+    "**/vendor/**",
+    "**/__pycache__/**",
+    "**/.venv/**",
+    "apps/**",
+    "benches/**",
+    "fuzz/**",
+    "tests/**"
+  ],
+  "layers": [
+    {
+      "name": "core",
+      "patterns": ["crates/archon-core/**"],
+      "description": "Core graph engine, config schema, rule evaluation, baseline, and cache",
+      "allowed_dependencies": []
+    },
+    {
+      "name": "parser",
+      "patterns": ["crates/archon-parser/**"],
+      "description": "Polyglot AST/CST parsers and import resolvers",
+      "allowed_dependencies": ["core"]
+    },
+    {
+      "name": "lsp",
+      "patterns": ["crates/archon-lsp/**"],
+      "description": "Language Server Protocol implementation",
+      "allowed_dependencies": ["core", "parser"]
+    },
+    {
+      "name": "cli",
+      "patterns": ["crates/archon-cli/**"],
+      "description": "Command-line interface and report formatters",
+      "allowed_dependencies": ["core", "parser", "lsp"]
+    },
+    {
+      "name": "wasm",
+      "patterns": ["crates/archon-wasm/**"],
+      "description": "WebAssembly bindings over archon-core",
+      "allowed_dependencies": ["core"]
+    }
+  ],
+  "rules": [
+    {
+      "name": "core-isolation",
+      "from": "core",
+      "deny": ["parser", "lsp", "cli", "wasm"],
+      "severity": "error",
+      "message": "archon-core must not depend on other workspace crates"
+    },
+    {
+      "name": "parser-layer-boundary",
+      "from": "parser",
+      "allow": ["core"],
+      "severity": "error",
+      "message": "archon-parser may only depend on archon-core"
+    },
+    {
+      "name": "lsp-layer-boundary",
+      "from": "lsp",
+      "allow": ["core", "parser"],
+      "severity": "error",
+      "message": "archon-lsp may only depend on archon-core and archon-parser"
+    },
+    {
+      "name": "cli-layer-boundary",
+      "from": "cli",
+      "allow": ["core", "parser", "lsp"],
+      "severity": "error",
+      "message": "archon-cli may only depend on archon-core, archon-parser, and archon-lsp"
+    },
+    {
+      "name": "wasm-layer-boundary",
+      "from": "wasm",
+      "allow": ["core"],
+      "severity": "error",
+      "message": "archon-wasm may only depend on archon-core"
+    }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error",
+    "max_depth": null,
+    "ignore_type_only": false
+  },
+  "public_api": {
+    "enabled": false,
+    "severity": "error",
+    "enforce_layer_facades": false
+  },
+  "baseline": {
+    "enabled": false,
+    "path": "archon.todo.json",
+    "fail_on_untracked": true
+  }
+}

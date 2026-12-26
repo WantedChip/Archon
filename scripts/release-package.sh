@@ -75,27 +75,39 @@ done
 
 cd "${REPO_ROOT}"
 
-# Detect Host Target if not specified
-if [ -z "${TARGET}" ]; then
-    if command -v rustc >/dev/null 2>&1; then
-        TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+# Detect Host Target
+if command -v rustc >/dev/null 2>&1; then
+    HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+else
+    ARCH="$(uname -m)"
+    KERNEL="$(uname -s | tr '[:upper:]' '[:lower:]')"
+    if [ "$KERNEL" = "darwin" ]; then
+        HOST_TARGET="${ARCH}-apple-darwin"
     else
-        ARCH="$(uname -m)"
-        KERNEL="$(uname -s | tr '[:upper:]' '[:lower:]')"
-        if [ "$KERNEL" = "darwin" ]; then
-            TARGET="${ARCH}-apple-darwin"
-        else
-            TARGET="${ARCH}-unknown-linux-gnu"
-        fi
+        HOST_TARGET="${ARCH}-unknown-linux-gnu"
     fi
+fi
+
+# Use host target if not specified
+if [ -z "${TARGET}" ]; then
+    TARGET="${HOST_TARGET}"
 fi
 
 # Detect Version if not specified
 if [ -z "${VERSION}" ]; then
     if [ -f "Cargo.toml" ]; then
-        VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/' || echo "0.1.0")"
-    else
-        VERSION="0.1.0"
+        VERSION="$(awk '
+            /^\[workspace\.package\]/ { in_ws=1; next }
+            /^\[/ { in_ws=0 }
+            in_ws && $1 == "version" {
+                gsub(/["'\'' ]/, "", $3)
+                print $3
+                exit
+            }
+        ' Cargo.toml)"
+    fi
+    if [ -z "${VERSION}" ]; then
+        VERSION="1.0.0"
     fi
 fi
 
@@ -109,6 +121,7 @@ fi
 echo "=========================================================="
 echo " Archon Release Packaging Helper"
 echo " Target:     ${TARGET}"
+echo " Host:       ${HOST_TARGET}"
 echo " Version:    ${VERSION_TAG}"
 echo " Output Dir: ${OUT_DIR}"
 echo "=========================================================="
@@ -125,19 +138,25 @@ if [ -z "${BINARY_PATH}" ]; then
 
     if [ -f "${CANDIDATE_1}" ]; then
         BINARY_PATH="${CANDIDATE_1}"
-    elif [ -f "${CANDIDATE_2}" ]; then
+    elif [ "${TARGET}" = "${HOST_TARGET}" ] && [ -f "${CANDIDATE_2}" ]; then
         BINARY_PATH="${CANDIDATE_2}"
     elif [ "${SKIP_BUILD}" = false ]; then
-        echo "Binary not found. Building archon for target ${TARGET}..."
-        if rustup target list | grep -q "${TARGET} (installed)"; then
-            cargo build --release --locked --bin archon --target "${TARGET}"
-            BINARY_PATH="target/${TARGET}/release/${BIN_FILENAME}"
-        else
-            cargo build --release --locked --bin archon
-            BINARY_PATH="target/release/${BIN_FILENAME}"
+        if [ "${TARGET}" != "${HOST_TARGET}" ]; then
+            if ! command -v rustup >/dev/null 2>&1; then
+                echo "Error: rustup is required to verify cross-compilation target '${TARGET}'." >&2
+                exit 1
+            fi
+            if ! rustup target list --installed | grep -qxF "${TARGET}"; then
+                echo "Error: Rust target '${TARGET}' is not installed. Run 'rustup target add ${TARGET}' (or use cross)." >&2
+                exit 1
+            fi
         fi
+
+        echo "Binary not found. Building archon for target ${TARGET}..."
+        cargo build --release --locked --bin archon --target "${TARGET}"
+        BINARY_PATH="target/${TARGET}/release/${BIN_FILENAME}"
     else
-        echo "Error: Binary not found and --skip-build was specified." >&2
+        echo "Error: Binary not found for target '${TARGET}' and --skip-build was specified." >&2
         exit 1
     fi
 fi
@@ -170,8 +189,8 @@ cp "${BINARY_PATH}" "${STAGE_DIR}/${BIN_FILENAME}"
 cp "LICENSE" "${STAGE_DIR}/LICENSE"
 cp "README.md" "${STAGE_DIR}/README.md"
 
-# Strip binary if possible
-if command -v strip >/dev/null 2>&1 && [[ "${TARGET}" != *"windows"* ]]; then
+# Strip binary if building natively on Unix (avoid running host strip on foreign binaries)
+if command -v strip >/dev/null 2>&1 && [[ "${TARGET}" != *"windows"* ]] && [ "${TARGET}" = "${HOST_TARGET}" ]; then
     echo "Stripping binary symbols..."
     strip "${STAGE_DIR}/${BIN_FILENAME}" 2>/dev/null || true
 fi
@@ -179,14 +198,13 @@ fi
 # Package archive
 cd "${OUT_DIR}"
 if [[ "${TARGET}" == *"windows"* ]]; then
+    if ! command -v zip >/dev/null 2>&1; then
+        echo "Error: 'zip' utility is required to package Windows target '${TARGET}'." >&2
+        exit 1
+    fi
     ARCHIVE_NAME="${STAGE_NAME}.zip"
     echo "Creating ZIP archive: ${ARCHIVE_NAME}..."
-    if command -v zip >/dev/null 2>&1; then
-        zip -r -q "${ARCHIVE_NAME}" "${STAGE_NAME}"
-    else
-        tar -czf "${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
-        ARCHIVE_NAME="${STAGE_NAME}.tar.gz"
-    fi
+    zip -r -q "${ARCHIVE_NAME}" "${STAGE_NAME}"
 else
     ARCHIVE_NAME="${STAGE_NAME}.tar.gz"
     echo "Creating tar.gz archive: ${ARCHIVE_NAME}..."
@@ -199,9 +217,9 @@ rm -rf "${STAGE_NAME}"
 # Generate SHA256 Checksum
 echo "Computing SHA256 checksum..."
 if command -v sha256sum >/dev/null 2>&1; then
-    SHA_HASH="$(sha256sum "${ARCHIVE_NAME}" | awk '{print $1}')"
+    SHA_HASH="$(sha256sum "${ARCHIVE_NAME}" | awk '{print tolower($1)}')"
 elif command -v shasum >/dev/null 2>&1; then
-    SHA_HASH="$(shasum -a 256 "${ARCHIVE_NAME}" | awk '{print $1}')"
+    SHA_HASH="$(shasum -a 256 "${ARCHIVE_NAME}" | awk '{print tolower($1)}')"
 else
     echo "Error: Neither sha256sum nor shasum found to generate checksum!" >&2
     exit 1
@@ -209,10 +227,9 @@ fi
 
 echo "${SHA_HASH}  ${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256"
 
-# Update unified SHA256SUMS.txt in out-dir
-# Remove any existing line for this archive and re-append
+# Update unified SHA256SUMS.txt in out-dir using exact filename matching
 if [ -f "SHA256SUMS.txt" ]; then
-    grep -v "${ARCHIVE_NAME}" SHA256SUMS.txt > SHA256SUMS.txt.tmp 2>/dev/null || true
+    awk -v f="${ARCHIVE_NAME}" '$2 != f && $2 != "./"f' SHA256SUMS.txt > SHA256SUMS.txt.tmp
     mv SHA256SUMS.txt.tmp SHA256SUMS.txt
 fi
 echo "${SHA_HASH}  ${ARCHIVE_NAME}" >> SHA256SUMS.txt

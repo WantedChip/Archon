@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Archon Universal Installer (macOS & Linux)
-# Installs the pre-compiled Archon CLI binary with SHA256 checksum verification.
+# Installs the pre-compiled Archon CLI binary with fail-closed SHA256 verification.
 #
 # Usage:
-#   curl -fsSL https://archon.dev/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/WantedChip/archon/main/scripts/install.sh | bash
 # ==============================================================================
 set -euo pipefail
@@ -56,9 +55,11 @@ echo "Detected target: ${TARGET}"
 if [ "${VERSION}" = "latest" ]; then
     echo "Resolving latest release tag from GitHub..."
     LATEST_URL="https://api.github.com/repos/${REPO}/releases/latest"
-    TAG="$(curl -fsSL "${LATEST_URL}" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' || echo "v0.1.0")"
+    TAG="$(curl -fsSL "${LATEST_URL}" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || true)"
     if [ -z "${TAG}" ] || [ "${TAG}" = "null" ]; then
-        TAG="v0.1.0"
+        echo "Error: Failed to resolve latest release tag from ${LATEST_URL}." >&2
+        echo "Set ARCHON_VERSION (e.g. ARCHON_VERSION=v1.0.0) or build from source with 'cargo install archon-cli --locked'." >&2
+        exit 1
     fi
 else
     if [[ ! "${VERSION}" =~ ^v ]]; then
@@ -66,6 +67,11 @@ else
     else
         TAG="${VERSION}"
     fi
+fi
+
+if [[ ! "${TAG}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+    echo "Error: Invalid release tag format: '${TAG}'" >&2
+    exit 1
 fi
 
 echo "Installing Archon version: ${TAG}"
@@ -85,25 +91,39 @@ if ! curl -fsSL -o "${ARCHIVE_NAME}" "${DOWNLOAD_URL}"; then
     exit 1
 fi
 
-echo "Verifying SHA256 checksum..."
-if curl -fsSL -o "SHA256SUMS.txt" "${CHECKSUMS_URL}" 2>/dev/null; then
-    EXPECTED_HASH="$(grep "${ARCHIVE_NAME}" SHA256SUMS.txt | awk '{print $1}' || true)"
-    if [ -n "${EXPECTED_HASH}" ]; then
-        if command -v sha256sum >/dev/null 2>&1; then
-            ACTUAL_HASH="$(sha256sum "${ARCHIVE_NAME}" | awk '{print $1}')"
-        else
-            ACTUAL_HASH="$(shasum -a 256 "${ARCHIVE_NAME}" | awk '{print $1}')"
-        fi
-
-        if [ "${EXPECTED_HASH}" != "${ACTUAL_HASH}" ]; then
-            echo "Error: Checksum verification failed!" >&2
-            echo "  Expected: ${EXPECTED_HASH}" >&2
-            echo "  Actual:   ${ACTUAL_HASH}" >&2
-            exit 1
-        fi
-        echo "✓ SHA256 checksum verified: ${ACTUAL_HASH}"
-    fi
+echo "Downloading and verifying SHA256SUMS.txt (fail-closed)..."
+if ! curl -fsSL -o "SHA256SUMS.txt" "${CHECKSUMS_URL}"; then
+    echo "Error: Failed to download SHA256SUMS.txt from ${CHECKSUMS_URL}. Refusing to install unverified binary." >&2
+    exit 1
 fi
+
+EXPECTED_HASH="$(awk -v f="${ARCHIVE_NAME}" '$2 == f || $2 == "./"f {print tolower($1); exit}' SHA256SUMS.txt)"
+if [ -z "${EXPECTED_HASH}" ]; then
+    echo "Error: No checksum entry found for '${ARCHIVE_NAME}' in SHA256SUMS.txt. Refusing to install unverified binary." >&2
+    exit 1
+fi
+
+if [[ ! "${EXPECTED_HASH}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Error: Invalid SHA256 hash format for '${ARCHIVE_NAME}': '${EXPECTED_HASH}'" >&2
+    exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(sha256sum "${ARCHIVE_NAME}" | awk '{print tolower($1)}')"
+elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(shasum -a 256 "${ARCHIVE_NAME}" | awk '{print tolower($1)}')"
+else
+    echo "Error: Neither sha256sum nor shasum is available to verify archive integrity." >&2
+    exit 1
+fi
+
+if [ "${EXPECTED_HASH}" != "${ACTUAL_HASH}" ]; then
+    echo "Error: Checksum verification failed!" >&2
+    echo "  Expected: ${EXPECTED_HASH}" >&2
+    echo "  Actual:   ${ACTUAL_HASH}" >&2
+    exit 1
+fi
+echo "✓ SHA256 checksum verified: ${ACTUAL_HASH}"
 
 # Extract archive
 echo "Extracting binary..."

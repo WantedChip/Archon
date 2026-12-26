@@ -134,7 +134,31 @@ fn test_release_workflow_yaml_syntax_and_schema() {
         "Matrix build must have exactly the 7 tier-1 targets configured"
     );
 
-    // 6. Verify Build and Packaging Steps in content
+    // 6. Verify Build, Hardening, and Packaging Steps in content
+    assert!(
+        !content.contains("macos-13"),
+        "release.yml must not use retired macos-13 runner"
+    );
+    assert!(
+        !content.contains("Install musl-tools"),
+        "release.yml must not include dead musl-tools install step"
+    );
+    assert!(
+        content.contains("cargo install cross --version"),
+        "release.yml must pin cross installation to an explicit version"
+    );
+    assert!(
+        !content.contains("run: |\n          if [ -n \"${{ github.event.inputs.tag }}\""),
+        "release.yml must pass untrusted tag inputs via env: rather than direct run: interpolation"
+    );
+    assert!(
+        content.contains("TAG_INPUT: ${{ inputs.tag }}"),
+        "release.yml must bind inputs.tag via env: TAG_INPUT"
+    );
+    assert!(
+        content.contains("RELEASE_TAG: ${{ steps.vars.outputs.tag }}"),
+        "release.yml must bind steps.vars.outputs.tag via env: RELEASE_TAG"
+    );
     assert!(
         content.contains("cargo build --release --locked --bin archon"),
         "release.yml must build release locked archon CLI binary"
@@ -192,6 +216,10 @@ fn test_release_packaging_scripts_exist() {
         sh_content.contains("SHA256SUMS.txt"),
         "release-package.sh must update SHA256SUMS.txt"
     );
+    assert!(
+        sh_content.contains("cargo build --release --locked --bin archon --target"),
+        "release-package.sh must always pass --target to cargo build"
+    );
 
     // 2. scripts/release-package.ps1
     let ps1_path = root.join("scripts/release-package.ps1");
@@ -206,7 +234,15 @@ fn test_release_packaging_scripts_exist() {
     );
     assert!(
         ps1_content.contains("Compress-Archive"),
-        "release-package.ps1 must compress archive"
+        "release-package.ps1 must compress Windows archive"
+    );
+    assert!(
+        ps1_content.contains("tar -czf"),
+        "release-package.ps1 must support .tar.gz for Unix targets"
+    );
+    assert!(
+        ps1_content.contains("cargo build --release --locked --bin archon --target $Target"),
+        "release-package.ps1 must pass --target to cargo build"
     );
     assert!(
         ps1_content.contains("Get-FileHash"),
@@ -229,6 +265,14 @@ fn test_release_packaging_scripts_exist() {
         install_sh_content.contains("SHA256SUMS.txt"),
         "install.sh must verify checksum against SHA256SUMS.txt"
     );
+    assert!(
+        install_sh_content.contains("awk -v f=\"${ARCHIVE_NAME}\""),
+        "install.sh must use exact filename matching for SHA256SUMS.txt"
+    );
+    assert!(
+        install_sh_content.contains("Refusing to install unverified binary"),
+        "install.sh must fail closed when SHA256SUMS.txt download or lookup fails"
+    );
 
     // 4. scripts/install.ps1
     let install_ps1 = root.join("scripts/install.ps1");
@@ -241,6 +285,18 @@ fn test_release_packaging_scripts_exist() {
     assert!(
         install_ps1_content.contains("Get-FileHash"),
         "install.ps1 must verify SHA256 checksum"
+    );
+    assert!(
+        install_ps1_content.contains("aarch64-pc-windows-msvc"),
+        "install.ps1 must detect ARM64 Windows target"
+    );
+    assert!(
+        install_ps1_content.contains("Refusing to install unverified binary"),
+        "install.ps1 must fail closed when SHA256SUMS.txt download or lookup fails"
+    );
+    assert!(
+        install_ps1_content.contains("$PathEntries -notcontains $NormalizedInstallDir"),
+        "install.ps1 must check PATH membership via exact normalized entry comparison"
     );
 }
 
@@ -400,28 +456,24 @@ fn test_installation_documentation_completeness() {
     let install_md = fs::read_to_string(&install_md_path)
         .expect("Failed to read apps/web/src/docs/installation.md");
 
-    // Verify one-line install scripts
+    // Verify GitHub raw installer scripts (no requirement for unreleased archon.dev/Homebrew/npm URLs)
     assert!(
-        install_md.contains("curl -fsSL https://archon.dev/install.sh | sh"),
-        "installation.md must document shell one-line install"
+        install_md.contains("scripts/install.sh"),
+        "installation.md must document scripts/install.sh"
     );
     assert!(
-        install_md.contains("irm https://archon.dev/install.ps1 | iex"),
-        "installation.md must document PowerShell one-line install"
+        install_md.contains("scripts/install.ps1"),
+        "installation.md must document scripts/install.ps1"
     );
 
-    // Verify package managers
-    assert!(
-        install_md.contains("brew install archon"),
-        "installation.md must document Homebrew install"
-    );
+    // Verify Cargo / building from source
     assert!(
         install_md.contains("cargo install archon-cli --locked"),
         "installation.md must document Cargo install"
     );
     assert!(
-        install_md.contains("npm install -g @wantedchip/archon"),
-        "installation.md must document npm install"
+        install_md.contains("cargo build --release --locked --bin archon"),
+        "installation.md must document building from source"
     );
 
     // Verify direct pre-compiled binary download and verification
@@ -465,20 +517,9 @@ fn test_installation_documentation_completeness() {
     let getting_started_md = fs::read_to_string(&getting_started_path).unwrap();
 
     assert!(
-        getting_started_md.contains("curl -fsSL https://archon.dev/install.sh | sh"),
-        "getting-started.md must document shell one-line install"
-    );
-    assert!(
-        getting_started_md.contains("irm https://archon.dev/install.ps1 | iex"),
-        "getting-started.md must document PowerShell one-line install"
-    );
-    assert!(
-        getting_started_md.contains("brew install archon"),
-        "getting-started.md must document Homebrew install"
-    );
-    assert!(
-        getting_started_md.contains("cargo install archon-cli --locked"),
-        "getting-started.md must document Cargo install"
+        getting_started_md.contains("cargo build --release --locked --bin archon")
+            || getting_started_md.contains("cargo install archon-cli --locked"),
+        "getting-started.md must document building/installing with Cargo"
     );
     assert!(
         getting_started_md.contains("SHA256SUMS.txt"),

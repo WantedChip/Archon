@@ -11,9 +11,10 @@ permissions:
   pull-requests: write
   security-events: write
 
+# Note: Pin third-party actions to full commit SHAs when updating with network access.
 jobs:
   archon:
-    name: Architecture Boundary & Cycle Validation
+    name: Quality Checks & Architecture Validation
     runs-on: ubuntu-latest
 
     steps:
@@ -26,6 +27,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
 
       - name: Cache Cargo Dependencies
         uses: actions/cache@v4
@@ -40,19 +42,59 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Check Formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Workspace Tests
+        run: cargo test --workspace
+
+      - name: Check WASM Target
+        run: cargo check --target wasm32-unknown-unknown -p archon-core -p archon-wasm
+
       - name: Build Archon CLI
         run: cargo build --release -p archon-cli
 
-      - name: Run Archon Architecture Check (PR Diff)
+      - name: Generate Archon PR Comment Report (PR Diff)
         if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
+          set -euo pipefail
+          if [ -z "$BASE_REF" ] || [[ "$BASE_REF" == -* ]] || [[ ! "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "Error: Invalid or empty BASE_REF: '$BASE_REF'" >&2
+            exit 1
+          fi
+          set +e
           ./target/release/archon check \
-            --diff "origin/${{ github.base_ref }}" \
-            --github-annotations \
+            --diff "origin/$BASE_REF" \
             --format github-pr > archon-comment.md
+          EXIT_CODE=$?
+          set -e
+          exit "$EXIT_CODE"
+
+      - name: Emit GitHub Annotations (PR Diff)
+        if: github.event_name == 'pull_request' && always()
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_REF" ] || [[ "$BASE_REF" == -* ]] || [[ ! "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "Error: Invalid or empty BASE_REF: '$BASE_REF'" >&2
+            exit 1
+          fi
+          ./target/release/archon check \
+            --diff "origin/$BASE_REF" \
+            --github-annotations \
+            --format text
 
       - name: Run Archon Architecture Check (Full Scan on Main)
         if: github.event_name == 'push'
+        shell: bash
         run: |
           ./target/release/archon check \
             --github-annotations \
@@ -60,6 +102,7 @@ jobs:
 
       - name: Generate SARIF Security Report
         if: always()
+        shell: bash
         run: |
           ./target/release/archon check --format sarif > results.sarif || true
 
@@ -77,6 +120,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [ -f archon-comment.md ] && [ -n "$PR_NUMBER" ]; then
+          if [ -s archon-comment.md ] && [ -n "$PR_NUMBER" ]; then
             gh pr comment "$PR_NUMBER" --body-file archon-comment.md --edit-last || gh pr comment "$PR_NUMBER" --body-file archon-comment.md || true
           fi

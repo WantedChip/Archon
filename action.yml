@@ -8,7 +8,7 @@ branding:
 
 inputs:
   version:
-    description: 'Version of Archon to install or use (e.g. "latest")'
+    description: 'Version of Archon to install or use (e.g. "latest", "v0.1.0", or "source" to build locally)'
     required: false
     default: 'latest'
   config_path:
@@ -75,13 +75,165 @@ runs:
   steps:
     - name: Ensure Archon CLI is installed
       shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+        REPO: 'WantedChip/archon'
       run: |
-        if command -v archon &> /dev/null; then
-          echo "Archon CLI is already available on PATH: $(archon --version 2>/dev/null || echo 'installed')"
-        else
-          echo "Installing Archon via Cargo workspace..."
-          cargo install --path "${{ github.action_path }}/crates/archon-cli" --locked || cargo install --path "./crates/archon-cli" --locked
+        set -euo pipefail
+
+        if [[ ! "$INPUT_VERSION" =~ ^(latest|source|v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?)$ ]]; then
+          echo "Error: Invalid version input '$INPUT_VERSION'. Expected 'latest', 'source', or a semver tag like 'v0.1.0'." >&2
+          exit 1
         fi
+
+        # Explicit source build mode (for testing inside the Archon repository or opted-in workflows)
+        if [ "$INPUT_VERSION" = "source" ]; then
+          if [ -f "$ACTION_PATH/crates/archon-cli/Cargo.toml" ]; then
+            echo "Building Archon CLI from action source..."
+            cargo install --path "$ACTION_PATH/crates/archon-cli" --locked
+          elif [ -f "./crates/archon-cli/Cargo.toml" ]; then
+            echo "Building Archon CLI from repository source..."
+            cargo install --path "./crates/archon-cli" --locked
+          else
+            echo "Error: version 'source' requested, but crates/archon-cli/Cargo.toml was not found." >&2
+            exit 1
+          fi
+          exit 0
+        fi
+
+        # Reuse pre-installed binary when version is 'latest' or matches requested version
+        if command -v archon >/dev/null 2>&1; then
+          INSTALLED_VER="$(archon --version 2>/dev/null | awk '{print $2}' || true)"
+          if [ "$INPUT_VERSION" = "latest" ] || [ "$INSTALLED_VER" = "${INPUT_VERSION#v}" ]; then
+            echo "Archon CLI is already available on PATH: ${INSTALLED_VER:-installed}"
+            exit 0
+          fi
+        fi
+
+        # Detect runner OS and architecture
+        OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+        ARCH="$(uname -m)"
+        case "$ARCH" in
+          x86_64|amd64) ARCH_TRIPLE="x86_64" ;;
+          aarch64|arm64) ARCH_TRIPLE="aarch64" ;;
+          *)
+            echo "Error: Unsupported runner architecture: $ARCH" >&2
+            exit 1
+            ;;
+        esac
+
+        EXT="tar.gz"
+        BIN_NAME="archon"
+        case "$OS" in
+          linux*)
+            TARGET="${ARCH_TRIPLE}-unknown-linux-musl"
+            ;;
+          darwin*)
+            TARGET="${ARCH_TRIPLE}-apple-darwin"
+            ;;
+          mingw*|msys*|cygwin*)
+            TARGET="${ARCH_TRIPLE}-pc-windows-msvc"
+            EXT="zip"
+            BIN_NAME="archon.exe"
+            ;;
+          *)
+            echo "Error: Unsupported runner OS: $OS" >&2
+            exit 1
+            ;;
+        esac
+
+        if [ "$INPUT_VERSION" = "latest" ]; then
+          LATEST_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" || true)"
+          TAG="$(printf '%s\n' "$LATEST_JSON" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || true)"
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            # Documented fallback only when running inside the Archon repository itself
+            if [ "${GITHUB_REPOSITORY:-}" = "$REPO" ] && [ -f "./crates/archon-cli/Cargo.toml" ]; then
+              echo "No published release found; falling back to local workspace build inside ${REPO}."
+              cargo install --path "./crates/archon-cli" --locked
+              exit 0
+            fi
+            echo "Error: Failed to resolve latest release tag from https://github.com/${REPO}/releases." >&2
+            exit 1
+          fi
+        else
+          if [[ "$INPUT_VERSION" != v* ]]; then
+            TAG="v${INPUT_VERSION}"
+          else
+            TAG="$INPUT_VERSION"
+          fi
+        fi
+
+        if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+          echo "Error: Resolved release tag '$TAG' has an invalid format." >&2
+          exit 1
+        fi
+
+        ARCHIVE_NAME="archon-${TAG}-${TARGET}.${EXT}"
+        DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/${ARCHIVE_NAME}"
+        CHECKSUMS_URL="https://github.com/${REPO}/releases/download/${TAG}/SHA256SUMS.txt"
+
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+
+        echo "Downloading ${ARCHIVE_NAME}..."
+        if ! curl -fsSL -o "${TMP_DIR}/${ARCHIVE_NAME}" "$DOWNLOAD_URL"; then
+          if [ "${GITHUB_REPOSITORY:-}" = "$REPO" ] && [ -f "./crates/archon-cli/Cargo.toml" ]; then
+            echo "Release asset unavailable; falling back to local workspace build inside ${REPO}."
+            cargo install --path "./crates/archon-cli" --locked
+            exit 0
+          fi
+          echo "Error: Failed to download release archive from ${DOWNLOAD_URL}" >&2
+          exit 1
+        fi
+
+        echo "Downloading and verifying SHA256SUMS.txt (fail-closed)..."
+        if ! curl -fsSL -o "${TMP_DIR}/SHA256SUMS.txt" "$CHECKSUMS_URL"; then
+          echo "Error: Failed to download SHA256SUMS.txt from ${CHECKSUMS_URL}; refusing to install unverified binary." >&2
+          exit 1
+        fi
+
+        EXPECTED_HASH="$(awk -v f="$ARCHIVE_NAME" '$2 == f || $2 == "./"f {print tolower($1); exit}' "${TMP_DIR}/SHA256SUMS.txt")"
+        if [ -z "$EXPECTED_HASH" ]; then
+          echo "Error: No checksum entry found for '${ARCHIVE_NAME}' in SHA256SUMS.txt." >&2
+          exit 1
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_HASH="$(sha256sum "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print tolower($1)}')"
+        elif command -v shasum >/dev/null 2>&1; then
+          ACTUAL_HASH="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE_NAME}" | awk '{print tolower($1)}')"
+        else
+          echo "Error: Neither sha256sum nor shasum is available to verify checksum." >&2
+          exit 1
+        fi
+
+        if [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
+          echo "Error: SHA256 checksum mismatch for ${ARCHIVE_NAME} (expected ${EXPECTED_HASH}, got ${ACTUAL_HASH})." >&2
+          exit 1
+        fi
+        echo "SHA256 verified: ${ACTUAL_HASH}"
+
+        INSTALL_DIR="${RUNNER_TEMP:-$HOME/.local}/archon-bin"
+        mkdir -p "$INSTALL_DIR"
+        if [ "$EXT" = "zip" ]; then
+          unzip -q -o "${TMP_DIR}/${ARCHIVE_NAME}" -d "$TMP_DIR/extracted"
+        else
+          mkdir -p "$TMP_DIR/extracted"
+          tar -xzf "${TMP_DIR}/${ARCHIVE_NAME}" -C "$TMP_DIR/extracted"
+        fi
+
+        EXTRACTED_BIN="$(find "$TMP_DIR/extracted" -type f -name "$BIN_NAME" | head -n1)"
+        if [ -z "$EXTRACTED_BIN" ]; then
+          echo "Error: Could not locate '${BIN_NAME}' inside archive '${ARCHIVE_NAME}'." >&2
+          exit 1
+        fi
+
+        chmod +x "$EXTRACTED_BIN"
+        mv "$EXTRACTED_BIN" "${INSTALL_DIR}/${BIN_NAME}"
+        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+        export PATH="${INSTALL_DIR}:${PATH}"
+        echo "Installed Archon ${TAG} to ${INSTALL_DIR}/${BIN_NAME}"
 
     - name: Execute Archon check
       id: run-archon
@@ -98,47 +250,86 @@ runs:
         INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         GITHUB_TOKEN: ${{ inputs.github_token }}
       run: |
-        ARGS=("check" "$INPUT_PATH")
+        set -euo pipefail
+
+        BASE_ARGS=("check" "$INPUT_PATH")
         if [ -n "$INPUT_CONFIG" ]; then
-          ARGS+=("--config" "$INPUT_CONFIG")
+          BASE_ARGS+=("--config" "$INPUT_CONFIG")
         fi
         if [ -n "$INPUT_BASELINE" ]; then
-          ARGS+=("--baseline" "$INPUT_BASELINE")
+          BASE_ARGS+=("--baseline" "$INPUT_BASELINE")
         fi
         if [ "$INPUT_STRICT" = "true" ]; then
-          ARGS+=("--strict")
+          BASE_ARGS+=("--strict")
         fi
         if [ "$INPUT_STAGED" = "true" ]; then
-          ARGS+=("--staged")
+          BASE_ARGS+=("--staged")
         elif [ -n "$INPUT_DIFF" ]; then
-          ARGS+=("--diff" "$INPUT_DIFF")
-        fi
-        if [ "$INPUT_ANNOTATIONS" = "true" ]; then
-          ARGS+=("--github-annotations")
+          BASE_ARGS+=("--diff" "$INPUT_DIFF")
         fi
 
-        # Generate SARIF report if requested
-        if [ -n "$INPUT_SARIF" ]; then
-          echo "Generating SARIF report to $INPUT_SARIF..."
-          archon "${ARGS[@]}" --format sarif > "$INPUT_SARIF" 2>/dev/null || true
-        fi
-
-        # Generate PR comment markdown
-        PR_COMMENT_FILE="archon-pr-comment.md"
-        archon "${ARGS[@]}" --format github-pr > "$PR_COMMENT_FILE" 2>/dev/null || true
-        echo "comment_file=$PR_COMMENT_FILE" >> "$GITHUB_OUTPUT"
-
-        # Execute check with requested format and capture exit code
-        echo "Running Archon check in format: $INPUT_FORMAT..."
-        OUTPUT_FILE=$(mktemp)
+        # 1. Generate clean structured JSON to capture counts and exit code
+        JSON_FILE="$(mktemp)"
         set +e
-        archon "${ARGS[@]}" --format "$INPUT_FORMAT" > "$OUTPUT_FILE"
+        archon "${BASE_ARGS[@]}" --format json > "$JSON_FILE"
         EXIT_CODE=$?
         set -e
 
-        cat "$OUTPUT_FILE"
+        VIOLATIONS_COUNT=0
+        ERRORS_COUNT=0
+        WARNINGS_COUNT=0
+        if [ -s "$JSON_FILE" ]; then
+          if command -v jq >/dev/null 2>&1; then
+            VIOLATIONS_COUNT="$(jq -r '.summary.total // 0' "$JSON_FILE" 2>/dev/null || echo 0)"
+            ERRORS_COUNT="$(jq -r '.summary.errors // 0' "$JSON_FILE" 2>/dev/null || echo 0)"
+            WARNINGS_COUNT="$(jq -r '.summary.warnings // 0' "$JSON_FILE" 2>/dev/null || echo 0)"
+          elif command -v python3 >/dev/null 2>&1; then
+            read -r VIOLATIONS_COUNT ERRORS_COUNT WARNINGS_COUNT < <(python3 -c '
+        import json, sys
+        try:
+            data = json.load(open(sys.argv[1]))
+            s = data.get("summary") or {}
+            print(s.get("total", 0), s.get("errors", 0), s.get("warnings", 0))
+        except Exception:
+            print(0, 0, 0)
+        ' "$JSON_FILE")
+          fi
+        fi
 
-        exit $EXIT_CODE
+        {
+          echo "violations_count=${VIOLATIONS_COUNT}"
+          echo "errors_count=${ERRORS_COUNT}"
+          echo "warnings_count=${WARNINGS_COUNT}"
+        } >> "$GITHUB_OUTPUT"
+
+        # 2. Generate clean SARIF report (never mix --github-annotations into stdout)
+        if [ -n "$INPUT_SARIF" ]; then
+          echo "Generating SARIF report to $INPUT_SARIF..."
+          archon "${BASE_ARGS[@]}" --format sarif > "$INPUT_SARIF" || true
+        fi
+
+        # 3. Generate clean PR comment markdown (never mix --github-annotations into stdout)
+        PR_COMMENT_FILE="archon-pr-comment.md"
+        archon "${BASE_ARGS[@]}" --format github-pr > "$PR_COMMENT_FILE" || true
+        echo "comment_file=$PR_COMMENT_FILE" >> "$GITHUB_OUTPUT"
+
+        # 4. Print requested format output cleanly and emit annotations without corrupting structured files
+        if [ "$INPUT_FORMAT" = "json" ]; then
+          cat "$JSON_FILE"
+        elif [ "$INPUT_FORMAT" = "sarif" ] && [ -n "$INPUT_SARIF" ] && [ -f "$INPUT_SARIF" ]; then
+          cat "$INPUT_SARIF"
+        elif [ "$INPUT_FORMAT" = "github-pr" ] && [ -f "$PR_COMMENT_FILE" ]; then
+          cat "$PR_COMMENT_FILE"
+        else
+          archon "${BASE_ARGS[@]}" --format "$INPUT_FORMAT" || true
+        fi
+        rm -f "$JSON_FILE"
+
+        if [ "$INPUT_ANNOTATIONS" = "true" ]; then
+          archon "${BASE_ARGS[@]}" --github-annotations --format text >/dev/null || true
+        fi
+
+        exit "$EXIT_CODE"
 
     - name: Post PR Sticky Comment
       if: ${{ inputs.pr_comment == 'true' && github.event_name == 'pull_request' && always() }}
@@ -148,7 +339,7 @@ runs:
         GH_TOKEN: ${{ inputs.github_token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
-        if [ -f "archon-pr-comment.md" ] && [ -n "$PR_NUMBER" ]; then
+        if [ -s "archon-pr-comment.md" ] && [ -n "$PR_NUMBER" ]; then
           echo "Posting Archon architectural report to PR #$PR_NUMBER..."
           gh pr comment "$PR_NUMBER" --body-file archon-pr-comment.md --edit-last || gh pr comment "$PR_NUMBER" --body-file archon-pr-comment.md || true
         fi

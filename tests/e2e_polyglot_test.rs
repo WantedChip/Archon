@@ -207,16 +207,16 @@ fn test_polyglot_monorepo_github_pr_formatter_and_annotations() {
     .stdout(predicate::str::contains("Archon Architecture Report"))
     .stdout(predicate::str::contains("```mermaid"))
     .stdout(predicate::str::contains("flowchart TD"))
-    .stdout(predicate::str::contains(
+    .stderr(predicate::str::contains(
         "::error file=crates/worker/src/core.rs,line=1,col=1",
     ))
-    .stdout(predicate::str::contains(
+    .stderr(predicate::str::contains(
         "::error file=frontend/src/components/Dashboard.tsx,line=2,col=1",
     ))
-    .stdout(predicate::str::contains(
+    .stderr(predicate::str::contains(
         "::error file=services/data_service/data_service/core.py,line=2,col=1",
     ))
-    .stdout(predicate::str::contains(
+    .stderr(predicate::str::contains(
         "::error file=services/gateway/auth/token.go,line=3,col=8",
     ));
 }

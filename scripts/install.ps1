@@ -1,10 +1,9 @@
-<#
+﻿<#
 .SYNOPSIS
     Archon Windows PowerShell Installer
-    Downloads pre-compiled Archon CLI binary, verifies SHA256 checksum, and adds to PATH.
+    Downloads pre-compiled Archon CLI binary, verifies SHA256 checksum (fail-closed), and adds to PATH.
 
 .EXAMPLE
-    irm https://archon.dev/install.ps1 | iex
     irm https://raw.githubusercontent.com/WantedChip/archon/main/scripts/install.ps1 | iex
 #>
 
@@ -27,9 +26,25 @@ function Get-Sha256Checksum([string]$FilePath) {
     }
 }
 
+function Get-WindowsTargetTriple {
+    $Arch = $null
+    try {
+        $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    } catch {
+        $Arch = $env:PROCESSOR_ARCHITECTURE
+    }
+
+    switch -Regex ($Arch) {
+        '^(Arm64|ARM64)$' { return "aarch64-pc-windows-msvc" }
+        '^(X64|AMD64)$'   { return "x86_64-pc-windows-msvc" }
+        default {
+            throw "Unsupported Windows architecture: '$Arch'. Supported: x86_64 (X64/AMD64) and ARM64."
+        }
+    }
+}
 
 $Repo = "WantedChip/archon"
-$Target = "x86_64-pc-windows-msvc"
+$Target = Get-WindowsTargetTriple
 $InstallDir = Join-Path $HOME ".archon\bin"
 
 Write-Host "==============================================" -ForegroundColor Cyan
@@ -44,12 +59,20 @@ if (-not $Tag) {
         $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "ArchonInstaller" }
         $Tag = $Release.tag_name
     } catch {
-        $Tag = "v0.1.0"
+        throw "Failed to resolve latest release tag from GitHub API: $_"
     }
+}
+
+if (-not $Tag -or $Tag -eq "null") {
+    throw "Could not determine Archon release tag. Set `$env:ARCHON_VERSION (e.g. 'v1.0.0')."
 }
 
 if (-not $Tag.StartsWith("v")) {
     $Tag = "v$Tag"
+}
+
+if ($Tag -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$') {
+    throw "Invalid release tag format: '$Tag'."
 }
 
 Write-Host "Installing Archon version: $Tag ($Target)" -ForegroundColor Yellow
@@ -66,26 +89,42 @@ try {
     Write-Host "Downloading $ArchiveName..." -ForegroundColor Yellow
     Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath -UseBasicParsing
 
-    # Verify Checksum
-    Write-Host "Verifying SHA256 checksum..." -ForegroundColor Yellow
+    # Verify Checksum (fail-closed)
+    Write-Host "Downloading and verifying SHA256SUMS.txt (fail-closed)..." -ForegroundColor Yellow
+    $ChecksumFile = Join-Path $TempDir "SHA256SUMS.txt"
     try {
-        $ChecksumFile = Join-Path $TempDir "SHA256SUMS.txt"
         Invoke-WebRequest -Uri $ChecksumsUrl -OutFile $ChecksumFile -UseBasicParsing
-        $ExpectedLine = Get-Content $ChecksumFile | Where-Object { $_ -match [regex]::Escape($ArchiveName) } | Select-Object -First 1
-        if ($ExpectedLine) {
-            $ExpectedHash = ($ExpectedLine -split "\s+")[0].ToLower()
-            $ActualHash = Get-Sha256Checksum -FilePath $ZipPath
-
-            if ($ExpectedHash -ne $ActualHash) {
-                Write-Error "Checksum verification failed! Expected: $ExpectedHash, Actual: $ActualHash"
-                exit 1
-            }
-            Write-Host "✓ SHA256 checksum verified: $ActualHash" -ForegroundColor Green
-        }
-
     } catch {
-        Write-Host "Warning: Could not fetch SHA256SUMS.txt for online validation." -ForegroundColor DarkYellow
+        throw "Failed to download SHA256SUMS.txt from $ChecksumsUrl. Refusing to install unverified binary. Details: $_"
     }
+
+    $ExpectedHash = $null
+    foreach ($Line in (Get-Content -Path $ChecksumFile)) {
+        $Trimmed = $Line.Trim()
+        if (-not $Trimmed) { continue }
+        $Parts = $Trimmed -split '\s+'
+        if ($Parts.Length -ge 2) {
+            $EntryFile = $Parts[1]
+            if ($EntryFile -eq $ArchiveName -or $EntryFile -eq "./$ArchiveName") {
+                $ExpectedHash = $Parts[0].ToLower()
+                break
+            }
+        }
+    }
+
+    if (-not $ExpectedHash) {
+        throw "No checksum entry found for '$ArchiveName' in SHA256SUMS.txt. Refusing to install unverified binary."
+    }
+
+    if ($ExpectedHash -notmatch '^[0-9a-f]{64}$') {
+        throw "Invalid SHA256 hash format for '$ArchiveName': '$ExpectedHash'."
+    }
+
+    $ActualHash = Get-Sha256Checksum -FilePath $ZipPath
+    if ($ExpectedHash -ne $ActualHash) {
+        throw "Checksum verification failed! Expected: $ExpectedHash, Actual: $ActualHash"
+    }
+    Write-Host "✓ SHA256 checksum verified: $ActualHash" -ForegroundColor Green
 
     # Extract
     Write-Host "Extracting archive..." -ForegroundColor Yellow
@@ -93,8 +132,7 @@ try {
 
     $Bin = Get-ChildItem -Path $TempDir -Filter "archon.exe" -Recurse | Select-Object -First 1
     if (-not $Bin) {
-        Write-Error "Could not locate archon.exe in extracted archive."
-        exit 1
+        throw "Could not locate archon.exe in extracted archive."
     }
 
     # Install
@@ -109,12 +147,18 @@ try {
     Write-Host " Archon CLI installed to: $DestBin" -ForegroundColor Green
     Write-Host "==============================================" -ForegroundColor Green
 
-    # Add to User PATH if missing
+    # Add to User PATH if missing (exact normalized entry comparison)
+    $NormalizedInstallDir = $InstallDir.TrimEnd('\').ToLowerInvariant()
     $UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
-    if ($UserPath -notlike "*$InstallDir*") {
-        $NewPath = "$UserPath;$InstallDir"
+    $PathEntries = @()
+    if ($UserPath) {
+        $PathEntries = $UserPath -split ';' | ForEach-Object { $_.Trim().TrimEnd('\').ToLowerInvariant() } | Where-Object { $_ -ne '' }
+    }
+
+    if ($PathEntries -notcontains $NormalizedInstallDir) {
+        $NewPath = if ($UserPath) { "$UserPath;$InstallDir" } else { $InstallDir }
         [System.Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
-        $env:Path = "$env:Path;$InstallDir"
+        $env:Path = if ($env:Path) { "$env:Path;$InstallDir" } else { $InstallDir }
         Write-Host "Added $InstallDir to user PATH." -ForegroundColor Yellow
     }
 

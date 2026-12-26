@@ -4,7 +4,7 @@
     Packages archon binaries into release archives and generates SHA256 checksums.
 
 .DESCRIPTION
-    Creates standardized distribution packages (.zip for Windows, or .tar.gz for Unix targets)
+    Creates standardized distribution packages (.zip for Windows, .tar.gz for Unix targets)
     containing archon/archon.exe, LICENSE, and README.md, along with SHA256 checksum files.
 
 .PARAMETER Target
@@ -59,17 +59,26 @@ $RepoRoot = (Resolve-Path "$ScriptDir\..").Path
 
 Set-Location $RepoRoot
 
+# Detect Host Target
+$HostTarget = ""
+if (Get-Command rustc -ErrorAction SilentlyContinue) {
+    $HostLine = (& rustc -vV) | Where-Object { $_ -like "host: *" } | Select-Object -First 1
+    if ($HostLine) {
+        $HostTarget = $HostLine.Substring(6).Trim()
+    }
+}
+
 # Detect Version from Cargo.toml if not specified
 if (-not $Version) {
     if (Test-Path "Cargo.toml") {
         $CargoContent = Get-Content "Cargo.toml" -Raw
-        if ($CargoContent -match 'version\s*=\s*"([^"]+)"') {
+        if ($CargoContent -match '\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"') {
             $Version = $Matches[1]
         } else {
-            $Version = "0.1.0"
+            $Version = "1.0.0"
         }
     } else {
-        $Version = "0.1.0"
+        $Version = "1.0.0"
     }
 }
 
@@ -90,15 +99,14 @@ if (-not $OutDir) {
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " Archon Release Packaging Helper (Windows)" -ForegroundColor Cyan
 Write-Host " Target:     $Target" -ForegroundColor Cyan
+Write-Host " Host:       $HostTarget" -ForegroundColor Cyan
 Write-Host " Version:    $VersionTag" -ForegroundColor Cyan
 Write-Host " Output Dir: $OutDir" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # Determine Binary Filename
-$BinName = "archon.exe"
-if (-not $Target.Contains("windows")) {
-    $BinName = "archon"
-}
+$IsWindowsTarget = $Target.Contains("windows")
+$BinName = if ($IsWindowsTarget) { "archon.exe" } else { "archon" }
 
 # Locate or Build Binary
 if (-not $BinaryPath) {
@@ -107,36 +115,31 @@ if (-not $BinaryPath) {
 
     if (Test-Path $Candidate1) {
         $BinaryPath = $Candidate1
-    } elseif (Test-Path $Candidate2) {
+    } elseif ($HostTarget -and ($Target -eq $HostTarget) -and (Test-Path $Candidate2)) {
         $BinaryPath = $Candidate2
     } elseif (-not $SkipBuild) {
         Write-Host "Binary not found. Building archon for target $Target..." -ForegroundColor Yellow
-        cargo build --release --locked --bin archon
+        cargo build --release --locked --bin archon --target $Target
         if ($LASTEXITCODE -ne 0) {
-            Write-Error "Cargo build failed with exit code $LASTEXITCODE"
-            exit $LASTEXITCODE
+            throw "Cargo build failed for target '$Target' with exit code $LASTEXITCODE"
         }
-        $BinaryPath = Join-Path $RepoRoot "target\release\$BinName"
+        $BinaryPath = Join-Path $RepoRoot "target\$Target\release\$BinName"
     } else {
-        Write-Error "Binary not found and -SkipBuild was specified."
-        exit 1
+        throw "Binary not found for target '$Target' and -SkipBuild was specified."
     }
 }
 
 if (-not (Test-Path $BinaryPath)) {
-    Write-Error "Binary file '$BinaryPath' does not exist!"
-    exit 1
+    throw "Binary file '$BinaryPath' does not exist!"
 }
 
 # Verify LICENSE and README.md
 if (-not (Test-Path "LICENSE")) {
-    Write-Error "LICENSE file missing in repository root!"
-    exit 1
+    throw "LICENSE file missing in repository root!"
 }
 
 if (-not (Test-Path "README.md")) {
-    Write-Error "README.md file missing in repository root!"
-    exit 1
+    throw "README.md file missing in repository root!"
 }
 
 # Ensure Output Directory exists
@@ -159,15 +162,34 @@ Copy-Item -Path "README.md" -Destination (Join-Path $StageDir "README.md") -Forc
 
 # Package Archive
 Set-Location $OutDir
-$ArchiveName = "$StageName.zip"
-$ArchivePath = Join-Path $OutDir $ArchiveName
+if ($IsWindowsTarget) {
+    $ArchiveName = "$StageName.zip"
+    $ArchivePath = Join-Path $OutDir $ArchiveName
 
-Write-Host "Creating ZIP archive: $ArchiveName..." -ForegroundColor Yellow
-if (Test-Path $ArchivePath) {
-    Remove-Item -Path $ArchivePath -Force
+    Write-Host "Creating ZIP archive: $ArchiveName..." -ForegroundColor Yellow
+    if (Test-Path $ArchivePath) {
+        Remove-Item -Path $ArchivePath -Force
+    }
+
+    Compress-Archive -Path $StageName -DestinationPath $ArchivePath -Force
+} else {
+    if (-not (Get-Command tar -ErrorAction SilentlyContinue)) {
+        throw "'tar' utility is required to package Unix target '$Target' as .tar.gz."
+    }
+
+    $ArchiveName = "$StageName.tar.gz"
+    $ArchivePath = Join-Path $OutDir $ArchiveName
+
+    Write-Host "Creating tar.gz archive: $ArchiveName..." -ForegroundColor Yellow
+    if (Test-Path $ArchivePath) {
+        Remove-Item -Path $ArchivePath -Force
+    }
+
+    & tar -czf $ArchiveName $StageName
+    if ($LASTEXITCODE -ne 0) {
+        throw "tar failed with exit code $LASTEXITCODE"
+    }
 }
-
-Compress-Archive -Path $StageName -DestinationPath $ArchivePath -Force
 
 # Clean up Staging Directory
 Remove-Item -Path $StageDir -Recurse -Force
@@ -177,15 +199,20 @@ Write-Host "Computing SHA256 checksum..." -ForegroundColor Yellow
 $Hash = Get-Sha256Checksum -FilePath $ArchivePath
 $ChecksumLine = "$Hash  $ArchiveName"
 
-
 # Write individual .sha256 file
 Set-Content -Path (Join-Path $OutDir "$ArchiveName.sha256") -Value $ChecksumLine -Encoding ascii
 
-# Update unified SHA256SUMS.txt
+# Update unified SHA256SUMS.txt using exact filename matching
 $UnifiedPath = Join-Path $OutDir "SHA256SUMS.txt"
 $AllLines = @()
 if (Test-Path $UnifiedPath) {
-    $AllLines = Get-Content $UnifiedPath | Where-Object { $_ -notmatch [regex]::Escape($ArchiveName) }
+    $AllLines = Get-Content $UnifiedPath | Where-Object {
+        $Trimmed = $_.Trim()
+        if (-not $Trimmed) { return $false }
+        $Parts = $Trimmed -split '\s+'
+        if ($Parts.Length -lt 2) { return $false }
+        return ($Parts[1] -ne $ArchiveName -and $Parts[1] -ne "./$ArchiveName")
+    }
 }
 $AllLines += $ChecksumLine
 $AllLines = $AllLines | Sort-Object -Unique
