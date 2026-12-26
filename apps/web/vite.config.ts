@@ -18,17 +18,14 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
-    preserveSymlinks: true,
   },
   server: {
     port: 3000,
     fs: {
-      strict: false,
-      allow: ['..', __dirname, 'C:/Users/Lenovo/Downloads/Documents/workspace/Archon', 'C:/Users/Dev2/Documents/workspace/Archon'],
+      strict: true,
     },
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
     },
   },
   build: {

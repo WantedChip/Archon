@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Search, X, Hash, BookOpen, ArrowRight, CornerDownLeft } from 'lucide-react';
-import { DOC_ARTICLES, DocArticle } from '../../docs';
+import {
+  DOC_ARTICLES,
+  DocArticle,
+  createHeadingSlugger,
+  stripHeadingMarkdown,
+} from '../../docs';
 
 export interface SearchResult {
   article: DocArticle;
@@ -24,32 +29,56 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Auto-focus input when opened
+  // Auto-focus input and restore focus on close
   useEffect(() => {
     if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       setQuery('');
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const timer = setTimeout(() => inputRef.current?.focus(), 20);
+      return () => clearTimeout(timer);
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
     }
   }, [isOpen]);
 
-  // Global escape and keyboard navigation
+  // Global escape and focus trap
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isOpen) return;
+    if (!isOpen) return;
 
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Search indexing and filtering logic
+  // Search indexing and filtering logic with shared deduplicated heading slugger
   const results = useMemo<SearchResult[]>(() => {
     const cleanQuery = query.trim().toLowerCase();
     if (!cleanQuery) return [];
@@ -61,7 +90,6 @@ export const SearchModal: React.FC<SearchModalProps> = ({
     const searchHits: ScoredHit[] = [];
 
     for (const article of DOC_ARTICLES) {
-      // 1. Title match (highest rank)
       if (article.title.toLowerCase().includes(cleanQuery)) {
         searchHits.push({
           article,
@@ -71,9 +99,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         });
       }
 
-      // 2. Tag match
       const matchedTag = article.tags.find((t) => t.toLowerCase().includes(cleanQuery));
-      if (matchedTag && !searchHits.some((h) => h.article.slug === article.slug && h.matchType === 'title')) {
+      if (
+        matchedTag &&
+        !searchHits.some((h) => h.article.slug === article.slug && h.matchType === 'title')
+      ) {
         let tagScore = 80;
         if (article.description.toLowerCase().includes(cleanQuery)) {
           tagScore += 25;
@@ -86,37 +116,46 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         });
       }
 
-      // 3. Section headings match
+      const nextSlug = createHeadingSlugger();
+      let inCodeFence = false;
       const lines = article.markdown.split('\n');
       for (const line of lines) {
-        if (line.startsWith('## ') || line.startsWith('### ')) {
-          const headerText = line.replace(/^#{2,3}\s+/, '').replace(/[*_`]/g, '').trim();
-          if (headerText.toLowerCase().includes(cleanQuery)) {
-            const sectionId = headerText
-              .toLowerCase()
-              .replace(/[^\w\s-]/g, '')
-              .replace(/\s+/g, '-');
+        const trimmed = line.trim();
+        if (trimmed.startsWith('```')) {
+          inCodeFence = !inCodeFence;
+          continue;
+        }
+        if (inCodeFence) continue;
 
-            searchHits.push({
-              article,
-              sectionId,
-              sectionTitle: headerText,
-              snippet: `Section: ${headerText} in ${article.title}`,
-              matchType: 'heading',
-              score: 60,
-            });
-          }
+        const match = trimmed.match(/^(#{1,3})\s+(.+)$/);
+        if (!match) continue;
+        const level = match[1].length;
+        const sectionId = nextSlug(match[2]);
+        if (level < 2) continue;
+
+        const headerText = stripHeadingMarkdown(match[2]);
+        if (headerText.toLowerCase().includes(cleanQuery)) {
+          searchHits.push({
+            article,
+            sectionId,
+            sectionTitle: headerText,
+            snippet: `Section: ${headerText} in ${article.title}`,
+            matchType: 'heading',
+            score: 60,
+          });
         }
       }
 
-      // 4. Content body match
       if (!searchHits.some((h) => h.article.slug === article.slug)) {
         const lowerMd = article.markdown.toLowerCase();
         const pos = lowerMd.indexOf(cleanQuery);
         if (pos !== -1) {
           const start = Math.max(0, pos - 40);
           const end = Math.min(article.markdown.length, pos + cleanQuery.length + 60);
-          const rawSnippet = article.markdown.slice(start, end).replace(/[#*`_]/g, ' ').replace(/\s+/g, ' ');
+          const rawSnippet = article.markdown
+            .slice(start, end)
+            .replace(/[#*`_]/g, ' ')
+            .replace(/\s+/g, ' ');
 
           searchHits.push({
             article,
@@ -128,12 +167,9 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       }
     }
 
-    return searchHits
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 10);
+    return searchHits.sort((a, b) => b.score - a.score).slice(0, 10);
   }, [query]);
 
-  // Adjust selectedIndex bounds
   useEffect(() => {
     setSelectedIndex(0);
   }, [results]);
@@ -177,6 +213,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="w-full max-w-xl bg-[#0E1015] border border-[#2D3445] rounded-[8px] shadow-tactile overflow-hidden font-mono text-xs flex flex-col max-h-[80vh]"
         onClick={(e) => e.stopPropagation()}
         data-testid="search-modal-container"
@@ -190,12 +227,14 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label="Search documentation"
             placeholder="Search documentation, rules, CLI flags, presets..."
             className="w-full bg-transparent text-[#F1F5F9] placeholder-[#64748B] focus:outline-none text-xs font-mono"
             data-testid="search-modal-input"
           />
           {query ? (
             <button
+              type="button"
               onClick={() => setQuery('')}
               className="p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
               aria-label="Clear search input"
@@ -210,7 +249,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({
         </div>
 
         {/* Results List */}
-        <div ref={listRef} className="overflow-y-auto p-2 space-y-1 divide-y divide-[#1E222D]/40">
+        <div
+          ref={listRef}
+          className="overflow-y-auto p-2 space-y-1 divide-y divide-[#1E222D]/40"
+        >
           {query.trim() === '' ? (
             <div className="p-4 space-y-3">
               <span className="font-mono text-[10px] uppercase tracking-wider text-[#64748B] block">
@@ -220,6 +262,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                 {quickPicks.map((pick) => (
                   <button
                     key={pick.label}
+                    type="button"
                     onClick={() => setQuery(pick.query)}
                     className="px-2.5 py-1 rounded-[4px] bg-[#151821] hover:bg-[#1E222D] border border-[#1E222D] text-[#94A3B8] hover:text-[#F1F5F9] font-mono text-[11px] cursor-pointer transition-colors"
                   >
@@ -241,14 +284,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({
             results.map((hit, idx) => {
               const isSelected = idx === selectedIndex;
               return (
-                <div
+                <button
                   key={`${hit.article.slug}-${hit.sectionId || 'main'}-${idx}`}
+                  type="button"
                   onClick={() => {
                     onSelectResult(hit.article.slug, hit.sectionId);
                     onClose();
                   }}
                   onMouseEnter={() => setSelectedIndex(idx)}
-                  className={`pt-1.5 pb-2 px-3 rounded-[4px] cursor-pointer transition-all duration-75 text-left flex items-start justify-between gap-3 ${
+                  onFocus={() => setSelectedIndex(idx)}
+                  className={`w-full pt-1.5 pb-2 px-3 rounded-[4px] cursor-pointer transition-all duration-75 text-left flex items-start justify-between gap-3 ${
                     isSelected
                       ? 'bg-[#151821] border border-[#FF6B35]/40 text-[#F1F5F9] shadow-tactile'
                       : 'border border-transparent hover:bg-[#12151D] text-[#94A3B8]'
@@ -265,7 +310,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       <span className="font-semibold text-xs text-[#F1F5F9] truncate font-display">
                         {hit.sectionTitle || hit.article.title}
                       </span>
-                      <span className="text-[9px] uppercase px-1.5 py-0.2 rounded-[2px] bg-[#0E1015] border border-[#1E222D] text-[#64748B] shrink-0">
+                      <span className="text-[9px] uppercase px-1.5 py-0.5 rounded-[2px] bg-[#0E1015] border border-[#1E222D] text-[#64748B] shrink-0">
                         {hit.article.category}
                       </span>
                     </div>
@@ -276,15 +321,16 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                   </div>
 
                   <div className="shrink-0 flex items-center gap-1 text-[10px] text-[#64748B] pt-1">
-                    {isSelected && (
+                    {isSelected ? (
                       <span className="text-[#00E599] flex items-center gap-1">
                         <CornerDownLeft className="w-3 h-3" />
                         Jump
                       </span>
+                    ) : (
+                      <ArrowRight className="w-3 h-3 opacity-40" />
                     )}
-                    {!isSelected && <ArrowRight className="w-3 h-3 opacity-40" />}
                   </div>
-                </div>
+                </button>
               );
             })
           )}

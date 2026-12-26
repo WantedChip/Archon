@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BookOpen,
   Search,
@@ -28,42 +28,53 @@ import { HairlineCard, CommandHeader } from '../components/ui';
 export interface DocsProps {
   onOpenPlayground?: (presetId?: string) => void;
   onNavigatePlayground?: (presetId?: string) => void;
+  onSlugChange?: (slug: string) => void;
   initialSlug?: string;
+  isSearchOpen?: boolean;
+  onSearchOpenChange?: (open: boolean) => void;
 }
 
 export const Docs: React.FC<DocsProps> = ({
   onOpenPlayground,
   onNavigatePlayground,
+  onSlugChange,
   initialSlug = 'getting-started',
+  isSearchOpen: controlledSearchOpen,
+  onSearchOpenChange,
 }) => {
   const launchPlayground = onOpenPlayground || onNavigatePlayground;
   const [activeSlug, setActiveSlug] = useState<string>(initialSlug);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [uncontrolledSearchOpen, setUncontrolledSearchOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string>('');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isSearchOpen = controlledSearchOpen ?? uncontrolledSearchOpen;
+  const setSearchOpen = (open: boolean) => {
+    if (onSearchOpenChange) {
+      onSearchOpenChange(open);
+    } else {
+      setUncontrolledSearchOpen(open);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const currentArticle: DocArticle =
     getDocArticle(activeSlug) || DOC_ARTICLES[0];
 
   const tocItems: TocItem[] = extractTableOfContents(currentArticle.markdown);
 
-  // Keyboard shortcut listener (Cmd+K / Ctrl+K)
+  // Sync initialSlug when changed from parent / URL navigation
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setIsSearchOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Sync initialSlug when changed from parent
-  useEffect(() => {
-    if (initialSlug) {
+    if (initialSlug && initialSlug !== activeSlug) {
       setActiveSlug(initialSlug);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSlug]);
 
   // Listen to hash changes in URL
@@ -73,20 +84,22 @@ export const Docs: React.FC<DocsProps> = ({
       setActiveHeadingId(hash);
       const elem = document.getElementById(hash);
       if (elem) {
-        setTimeout(() => elem.scrollIntoView({ behavior: 'smooth' }), 100);
+        const t = setTimeout(() => elem.scrollIntoView({ behavior: 'smooth' }), 100);
+        return () => clearTimeout(t);
       }
     }
   }, [activeSlug]);
 
   const handleSelectArticle = (slug: string, sectionId?: string) => {
     setActiveSlug(slug);
+    onSlugChange?.(slug);
     if (sectionId) {
       setActiveHeadingId(sectionId);
       setTimeout(() => {
         const elem = document.getElementById(sectionId);
         if (elem) {
           elem.scrollIntoView({ behavior: 'smooth' });
-          window.history.pushState(null, '', `#${sectionId}`);
+          window.history.pushState(null, '', `/docs/${slug}#${sectionId}`);
         }
       }, 100);
     } else {
@@ -100,15 +113,16 @@ export const Docs: React.FC<DocsProps> = ({
 
   const handleCopyLink = async () => {
     try {
+      if (!navigator.clipboard?.writeText) return;
       await navigator.clipboard.writeText(window.location.href);
       setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedLink(false), 2000);
     } catch {
-      // Fallback
+      setCopiedLink(false);
     }
   };
 
-  // Group articles by category
   const categories = [
     {
       name: 'Getting Started',
@@ -132,7 +146,6 @@ export const Docs: React.FC<DocsProps> = ({
     },
   ];
 
-  // Pagination Next / Previous
   const currentIndex = DOC_ARTICLES.findIndex((a) => a.slug === activeSlug);
   const prevArticle = currentIndex > 0 ? DOC_ARTICLES[currentIndex - 1] : null;
   const nextArticle =
@@ -140,14 +153,16 @@ export const Docs: React.FC<DocsProps> = ({
 
   return (
     <div className="space-y-6" data-testid="docs-page">
-      {/* Top Banner / Command Header */}
+      {/* Top Banner / Command Header (as="h2" so article h1 is the single page h1) */}
       <CommandHeader
+        as="h2"
         eyebrow="TECHNICAL SPECIFICATION & GUIDES"
         title="Architecture Documentation Hub"
-        description="Comprehensive reference for configuration schemas, layer rules, preset patterns, CLI commands, and CI automation."
+        description="Reference for configuration schemas, layer rules, preset patterns, CLI commands, and CI automation."
         actions={
           <button
-            onClick={() => setIsSearchOpen(true)}
+            type="button"
+            onClick={() => setSearchOpen(true)}
             className="flex items-center gap-2 px-3 py-1.5 rounded-[4px] bg-[#0E1015] hover:bg-[#151821] border border-[#1E222D] hover:border-[#2D3445] text-[#94A3B8] hover:text-[#F1F5F9] transition-all cursor-pointer shadow-tactile font-mono text-xs"
             aria-label="Search documentation"
           >
@@ -168,19 +183,29 @@ export const Docs: React.FC<DocsProps> = ({
           <span>Architecture Presets:</span>
         </span>
         <button
+          type="button"
           onClick={() => handleSelectArticle('architectural-presets', 'clean-architecture-preset')}
           className="px-2 py-1 rounded-[4px] bg-[#151821] hover:bg-[#1E222D] border border-[#1E222D] text-[#38BDF8] hover:text-[#F1F5F9] transition-colors cursor-pointer text-[11px]"
         >
           Clean Architecture Preset
         </button>
         <button
-          onClick={() => handleSelectArticle('architectural-presets', 'hexagonal-architecture-ports--adapters')}
+          type="button"
+          onClick={() =>
+            handleSelectArticle('architectural-presets', '2-hexagonal-architecture-ports-adapters')
+          }
           className="px-2 py-1 rounded-[4px] bg-[#151821] hover:bg-[#1E222D] border border-[#1E222D] text-[#A855F7] hover:text-[#F1F5F9] transition-colors cursor-pointer text-[11px]"
         >
           Hexagonal Architecture Preset
         </button>
         <button
-          onClick={() => handleSelectArticle('architectural-presets', 'domain-driven-design-ddd-bounded-contexts')}
+          type="button"
+          onClick={() =>
+            handleSelectArticle(
+              'architectural-presets',
+              '3-domain-driven-design-ddd-bounded-contexts'
+            )
+          }
           className="px-2 py-1 rounded-[4px] bg-[#151821] hover:bg-[#1E222D] border border-[#1E222D] text-[#00E599] hover:text-[#F1F5F9] transition-colors cursor-pointer text-[11px]"
         >
           DDD Bounded Contexts
@@ -189,15 +214,14 @@ export const Docs: React.FC<DocsProps> = ({
 
       {/* Main Grid: Left Navigation Rail, Center Document, Right TOC Rail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* LEFT SIDEBAR: DOCS NAVIGATION */}
         <aside
           className="lg:col-span-3 sticky top-20 space-y-6"
           data-testid="docs-sidebar"
         >
-          {/* Quick Search Trigger */}
           <div className="w-full">
             <button
-              onClick={() => setIsSearchOpen(true)}
+              type="button"
+              onClick={() => setSearchOpen(true)}
               className="w-full flex items-center justify-between px-3 py-2 bg-[#0E1015] hover:bg-[#151821] border border-[#1E222D] rounded-[6px] text-xs font-mono text-[#64748B] hover:text-[#94A3B8] transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-2">
@@ -210,7 +234,6 @@ export const Docs: React.FC<DocsProps> = ({
             </button>
           </div>
 
-          {/* Navigation Categories */}
           <nav className="space-y-6 font-mono text-xs" aria-label="Documentation Navigation">
             {categories.map((cat) => (
               <div key={cat.name} className="space-y-2">
@@ -224,6 +247,8 @@ export const Docs: React.FC<DocsProps> = ({
                     return (
                       <button
                         key={article.slug}
+                        type="button"
+                        aria-current={isActive ? 'page' : undefined}
                         onClick={() => handleSelectArticle(article.slug)}
                         className={`w-full flex items-center justify-between px-3 py-2 rounded-[4px] text-left transition-all duration-75 cursor-pointer font-sans text-xs ${
                           isActive
@@ -244,24 +269,21 @@ export const Docs: React.FC<DocsProps> = ({
             ))}
           </nav>
 
-          {/* Release Telemetry Badge */}
           <div className="p-3 bg-[#060709] border border-[#1E222D] rounded-[6px] space-y-1 font-mono text-[11px] text-[#64748B]">
             <div className="flex items-center justify-between text-[#94A3B8]">
               <span>SPECIFICATION</span>
-              <span className="text-[#00E599]">v0.8.4</span>
+              <span className="text-[#00E599]">v1.0.0</span>
             </div>
             <p className="text-[10px] leading-relaxed text-[#64748B]">
-              Deterministic AST Sentinel with incremental content-hashed caching.
+              Deterministic AST Sentinel with XXH3 incremental caching.
             </p>
           </div>
         </aside>
 
-        {/* CENTER CONTENT: ACTIVE DOCUMENT */}
         <main
           className="lg:col-span-6 min-w-0 space-y-6"
           data-testid="docs-content-container"
         >
-          {/* Breadcrumb & Actions Bar */}
           <div className="flex items-center justify-between text-xs font-mono text-[#64748B] pb-3 border-b border-[#1E222D]">
             <div className="flex items-center gap-1.5 truncate">
               <span>Docs</span>
@@ -278,6 +300,7 @@ export const Docs: React.FC<DocsProps> = ({
                 {currentArticle.readTime}
               </span>
               <button
+                type="button"
                 onClick={handleCopyLink}
                 className="flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#0E1015] hover:bg-[#151821] border border-[#1E222D] text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer text-[11px]"
                 title="Copy link to document"
@@ -298,7 +321,6 @@ export const Docs: React.FC<DocsProps> = ({
             </div>
           </div>
 
-          {/* Preset / Playground Quick Action Card (for relevant docs) */}
           {activeSlug === 'architectural-presets' && launchPlayground && (
             <HairlineCard padding="md" className="bg-[#FF6B35]/5 border-[#FF6B35]/30">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -306,16 +328,17 @@ export const Docs: React.FC<DocsProps> = ({
                   <div className="flex items-center gap-2">
                     <Code2 className="w-4 h-4 text-[#FF6B35]" />
                     <span className="font-display font-semibold text-sm text-[#F1F5F9]">
-                      Interactive WASM Playground Ready
+                      Interactive Playground Ready
                     </span>
                   </div>
                   <p className="font-sans text-xs text-[#94A3B8]">
-                    Explore Clean Architecture, Hexagonal, and DDD presets live with graph
-                    blast-radius visualization and 1-click fixes.
+                    Try Clean Architecture, Hexagonal, and DDD presets in the client-side TypeScript
+                    simulation playground with graph visualization.
                   </p>
                 </div>
                 <button
-                  onClick={() => launchPlayground()}
+                  type="button"
+                  onClick={() => launchPlayground('cleanArchitecture')}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] bg-[#FF6B35] hover:bg-[#FF8252] text-[#08090C] font-mono font-semibold text-xs transition-colors shrink-0 cursor-pointer shadow-tactile"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
@@ -325,7 +348,6 @@ export const Docs: React.FC<DocsProps> = ({
             </HairlineCard>
           )}
 
-          {/* Core Markdown Renderer */}
           <div className="bg-[#0E1015] border border-[#1E222D] rounded-[8px] p-6 sm:p-8 shadow-tactile">
             <DocViewer
               markdown={currentArticle.markdown}
@@ -333,10 +355,10 @@ export const Docs: React.FC<DocsProps> = ({
             />
           </div>
 
-          {/* Bottom Pagination Links */}
           <div className="flex items-center justify-between pt-6 border-t border-[#1E222D] font-mono text-xs">
             {prevArticle ? (
               <button
+                type="button"
                 onClick={() => handleSelectArticle(prevArticle.slug)}
                 className="flex items-center gap-2 p-3 rounded-[6px] bg-[#0E1015] hover:bg-[#151821] border border-[#1E222D] hover:border-[#2D3445] text-[#94A3B8] hover:text-[#F1F5F9] transition-all text-left cursor-pointer group max-w-[45%]"
               >
@@ -356,6 +378,7 @@ export const Docs: React.FC<DocsProps> = ({
 
             {nextArticle && (
               <button
+                type="button"
                 onClick={() => handleSelectArticle(nextArticle.slug)}
                 className="flex items-center gap-2 p-3 rounded-[6px] bg-[#0E1015] hover:bg-[#151821] border border-[#1E222D] hover:border-[#2D3445] text-[#94A3B8] hover:text-[#F1F5F9] transition-all text-right cursor-pointer group max-w-[45%]"
               >
@@ -373,12 +396,10 @@ export const Docs: React.FC<DocsProps> = ({
           </div>
         </main>
 
-        {/* RIGHT SIDEBAR: TABLE OF CONTENTS & QUICK ACTIONS */}
         <aside
           className="lg:col-span-3 sticky top-20 hidden lg:block space-y-6"
           data-testid="docs-toc"
         >
-          {/* Table of Contents */}
           <div className="space-y-3 font-mono text-xs">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">
               On This Page
@@ -401,7 +422,7 @@ export const Docs: React.FC<DocsProps> = ({
                           const el = document.getElementById(item.id);
                           if (el) {
                             el.scrollIntoView({ behavior: 'smooth' });
-                            window.history.pushState(null, '', `#${item.id}`);
+                            window.history.pushState(null, '', `/docs/${activeSlug}#${item.id}`);
                             setActiveHeadingId(item.id);
                           }
                         }}
@@ -420,7 +441,6 @@ export const Docs: React.FC<DocsProps> = ({
             )}
           </div>
 
-          {/* Quick Links & Resources */}
           <div className="p-4 bg-[#0E1015] border border-[#1E222D] rounded-[6px] space-y-3 font-mono text-xs">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">
               Developer Resources
@@ -428,12 +448,13 @@ export const Docs: React.FC<DocsProps> = ({
             <div className="space-y-2 font-sans text-xs">
               {launchPlayground && (
                 <button
+                  type="button"
                   onClick={() => launchPlayground()}
                   className="w-full flex items-center justify-between text-[#94A3B8] hover:text-[#00E599] transition-colors cursor-pointer text-left"
                 >
                   <span className="flex items-center gap-1.5">
                     <Cpu className="w-3.5 h-3.5 text-[#00E599]" />
-                    <span>WASM Playground</span>
+                    <span>Live Playground</span>
                   </span>
                   <ExternalLink className="w-3 h-3 opacity-60" />
                 </button>
@@ -464,7 +485,7 @@ export const Docs: React.FC<DocsProps> = ({
       {/* Client-Side Documentation Search Modal */}
       <SearchModal
         isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
+        onClose={() => setSearchOpen(false)}
         onSelectResult={(slug, sectionId) => handleSelectArticle(slug, sectionId)}
       />
     </div>

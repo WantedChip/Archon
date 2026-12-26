@@ -1,14 +1,14 @@
 {
   "name": "web",
   "private": true,
-  "version": "0.8.1",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/run.cjs vite",
-    "build": "node scripts/run.cjs tsc && node scripts/run.cjs vite build",
-    "preview": "node scripts/run.cjs vite preview",
-    "test": "node scripts/run.cjs vitest run",
-    "check:deploy": "node scripts/run.cjs vitest run src/components/__tests__/deployment.test.tsx"
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check:deploy": "vitest run src/components/__tests__/deployment.test.tsx"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
@@ -34,11 +34,5 @@
     "vite-plugin-top-level-await": "^1.4.4",
     "vite-plugin-wasm": "^3.4.1",
     "vitest": "^2.1.8"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "@swc/core",
-      "esbuild"
-    ]
   }
 }

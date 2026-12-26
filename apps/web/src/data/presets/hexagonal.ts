@@ -10,6 +10,7 @@ export const hexagonalPreset: Preset = {
     'archon.config.json': JSON.stringify(
       {
         $schema: 'https://archon.dev/schema.v1.json',
+        version: '1',
         layers: [
           { name: 'core', patterns: ['**/core/**', 'core/**'] },
           { name: 'ports', patterns: ['**/ports/**', 'ports/**'] },
@@ -32,8 +33,10 @@ export const hexagonalPreset: Preset = {
           },
         ],
         cycles: {
-          mode: 'error',
+          enabled: true,
+          severity: 'error',
           max_depth: 10,
+          ignore_type_only: false,
         },
       },
       null,

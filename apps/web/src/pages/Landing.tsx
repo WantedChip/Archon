@@ -16,7 +16,7 @@ import { TelemetryBadge } from '../components/ui/TelemetryBadge';
 
 export interface LandingProps {
   onLaunchPlayground?: () => void;
-  onOpenDocs?: () => void;
+  onOpenDocs?: (slug?: string) => void;
   className?: string;
 }
 
@@ -33,11 +33,11 @@ export const Landing: React.FC<LandingProps> = ({
       {/* 1. SENTINEL HERO SECTION (Asymmetric Command Deck) */}
       <HeroSection
         onLaunchPlayground={onLaunchPlayground}
-        onOpenDocs={onOpenDocs}
+        onOpenDocs={() => onOpenDocs?.('getting-started')}
       />
 
       {/* 2. ARCHITECTURAL FEATURE SENTINEL GRID */}
-      <FeatureGrid />
+      <FeatureGrid onOpenDocs={(slug) => onOpenDocs?.(slug)} />
 
       {/* 3. PERFORMANCE BENCHMARKS SECTION */}
       <BenchmarkSection />
@@ -53,10 +53,10 @@ export const Landing: React.FC<LandingProps> = ({
               Guarding Your Monorepo in Three Steps
             </h2>
             <p className="font-sans text-sm text-[#94A3B8] max-w-xl mt-1">
-              Install the lightweight Rust binary, initialize architectural layer rules, and enforce constraints in CI.
+              Build the lightweight Rust binary, initialize architectural layer rules, and enforce constraints in CI.
             </p>
           </div>
-          <TelemetryBadge status="info" size="xs" label="CLI v0.8.2 READY" />
+          <TelemetryBadge status="info" size="xs" label="CLI v1.0.0 READY" />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono text-xs">
@@ -66,13 +66,13 @@ export const Landing: React.FC<LandingProps> = ({
               <Terminal className="w-4 h-4 text-[#FF6B35]" />
             </div>
             <h3 className="font-display text-base font-semibold text-[#F1F5F9]">
-              Install Archon CLI
+              Build Archon CLI
             </h3>
             <p className="font-sans text-xs text-[#94A3B8]">
-              Compiled native binary with zero runtime dependencies. Available via Cargo or Homebrew.
+              Compile from source with Rust 1.80+ or use the repository install scripts once releases are published.
             </p>
             <div className="p-2.5 rounded-[4px] bg-[#060709] border border-[#1E222D] text-[#F1F5F9] select-all overflow-x-auto">
-              <code>$ cargo install archon-cli</code>
+              <code>$ cargo build --release --locked --bin archon</code>
             </div>
           </HairlineCard>
 
@@ -85,10 +85,10 @@ export const Landing: React.FC<LandingProps> = ({
               Auto-Scaffold Rules
             </h3>
             <p className="font-sans text-xs text-[#94A3B8]">
-              Detects monorepo layout and generates declarative Clean Architecture rules automatically.
+              Auto-detects project structure and generates a declarative archon.config.json file.
             </p>
             <div className="p-2.5 rounded-[4px] bg-[#060709] border border-[#1E222D] text-[#F1F5F9] select-all overflow-x-auto">
-              <code>$ archon init --preset clean</code>
+              <code>$ archon init</code>
             </div>
           </HairlineCard>
 
@@ -98,7 +98,7 @@ export const Landing: React.FC<LandingProps> = ({
               <GitBranch className="w-4 h-4 text-[#38BDF8]" />
             </div>
             <h3 className="font-display text-base font-semibold text-[#F1F5F9]">
-              Run Sub-150ms Check
+              Run Check in CI
             </h3>
             <p className="font-sans text-xs text-[#94A3B8]">
               Verify layer boundaries and cycles locally, in pre-commit hooks, or on GitHub Actions.
@@ -125,8 +125,8 @@ export const Landing: React.FC<LandingProps> = ({
           </h2>
 
           <p className="font-sans text-base text-[#94A3B8] leading-relaxed">
-            Zero installation required to test. Experience the full compiler-grade AST boundary
-            evaluator directly in our client-side WebAssembly playground.
+            Zero installation required to test. Explore Archon&apos;s rule schema, cycle detection, and
+            blast-radius visualization in our client-side TypeScript playground simulation.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -143,14 +143,13 @@ export const Landing: React.FC<LandingProps> = ({
               variant="secondary"
               size="lg"
               icon={<ArrowRight className="w-4 h-4" />}
-              onClick={onOpenDocs}
+              onClick={() => onOpenDocs?.('getting-started')}
             >
               Explore Documentation Hub
             </TacticalButton>
           </div>
         </div>
 
-        {/* Ambient background decoration */}
         <div
           className="absolute right-0 top-0 bottom-0 w-1/3 opacity-10 pointer-events-none hidden md:flex items-center justify-center"
           aria-hidden="true"

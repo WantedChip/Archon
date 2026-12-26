@@ -1,145 +1,139 @@
 # Getting Started with Archon
 
-Archon is an ultra-fast, deterministic architectural boundary and cycle sentinel for polyglot software engineering teams. Built in Rust with Tree-Sitter intermediate representation (IR) parsers, Archon enforces modular boundaries, prevents dependency cycles, and tracks technical debt without slowing down CI pipelines or developer feedback loops.
+Archon is a deterministic architectural boundary and cycle linter written in Rust. Using native Tree-Sitter AST parsers in the CLI and LSP, Archon enforces modular layer boundaries, detects circular dependencies, computes blast-radius reachability, and tracks legacy violations via baseline snapshots.
 
 ---
 
 ## Why Archon?
 
 Modern software projects frequently suffer from architectural erosion:
-- **Leaky Abstractions:** Presentation or Controller components directly querying persistence layers or raw database connection pools.
-- **Circular Dependency Webs:** Hidden import loops that prevent modular compilation, inflate bundle sizes, and break tree-shaking.
-- **Slow Linter Feedback:** Traditional AST linters written in interpreted languages can take tens of seconds on repositories exceeding 100k lines of code.
+- **Leaky Abstractions:** Presentation or controller modules directly importing persistence layers or concrete database adapters.
+- **Circular Dependency Loops:** Hidden import cycles that complicate refactoring, module boundaries, and testing.
+- **Slow Linter Feedback:** Interpreted AST linters can struggle on large polyglot repositories.
 
-Archon solves these challenges with:
-- **Sub-Millisecond Execution:** Parallelized via Rayon and memory-mapped file I/O with incremental content-hashed caching.
-- **Polyglot Parsing:** Native Tree-Sitter support for TypeScript, JavaScript, Python, Go, and Rust.
-- **Dual-Mode Enforcement:** A native CLI for CI/CD pre-commit gates paired with an in-browser WebAssembly engine and real-time LSP daemon.
+Archon addresses these with:
+- **Fast Native Execution:** Parallel file scanning with content-hashed incremental caching (XXH3).
+- **Polyglot Parsing:** Native Tree-Sitter grammars in `archon-parser` for TypeScript/JavaScript, Python, Go, and Rust.
+- **Multiple Interfaces:** A native CLI (`archon`) for local and CI workflows, an embedded stdio LSP server (`archon lsp`), and an interactive browser playground running a client-side TypeScript simulation (with a separate pure-Rust `archon-wasm` crate in the workspace).
 
 ---
 
 ## Installation
 
-Choose your preferred installation method:
+See the full [Installation Guide](/docs/installation) for all platforms, source builds, and checksum verification.
 
-### 1. One-Line Install Script
-- **macOS & Linux (Shell):**
-  ```bash
-  curl -fsSL https://archon.dev/install.sh | sh
-  ```
-- **Windows (PowerShell):**
-  ```powershell
-  irm https://archon.dev/install.ps1 | iex
-  ```
+Quick build from source (requires Rust 1.80+ and a C compiler for Tree-Sitter grammars):
 
-### 2. Package Managers
-- **Homebrew (macOS & Linux):**
-  ```bash
-  brew tap wantedchip/tap
-  brew install archon
-  ```
-- **Cargo (Rust Toolchain):**
-  ```bash
-  cargo install archon-cli --locked
-  ```
-- **NPM (Node.js Ecosystem):**
-  ```bash
-  npm install -g @wantedchip/archon
-  ```
-
-### 3. Direct Pre-Compiled Binary Download & SHA256 Verification
-Download standalone pre-compiled release archives directly from [GitHub Releases](https://github.com/WantedChip/archon/releases) for:
-- Linux: `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl` (`.tar.gz`)
-- macOS: `x86_64-apple-darwin` (Intel), `aarch64-apple-darwin` (Apple Silicon) (`.tar.gz`)
-- Windows: `x86_64-pc-windows-msvc` (`.zip`)
-
-Verify SHA256 integrity using the published `SHA256SUMS.txt`:
 ```bash
-# Linux
-sha256sum --check --ignore-missing SHA256SUMS.txt
-
-# macOS
-shasum -a 256 -c SHA256SUMS.txt
-
-# Windows PowerShell
-Get-FileHash archon-*.zip -Algorithm SHA256
+git clone https://github.com/WantedChip/archon.git
+cd archon
+cargo build --release --locked --bin archon
 ```
 
 Verify your installation:
+
 ```bash
 archon --version
 ```
 
+Expected output:
+
+```text
+archon 1.0.0
+```
+
+> [!NOTE]
+> The repository includes installer scripts at `scripts/install.sh` and `scripts/install.ps1` with fail-closed `SHA256SUMS.txt` verification. Hosted installer URLs (`archon.dev`), Homebrew tap, and npm packages are **planned / unreleased**.
 
 ---
 
 ## 3-Minute Quickstart
 
 ### 1. Initialize Configuration
-Scaffold an architectural rule specification in your repository root:
+
+Scaffold a default `archon.config.json` in your repository root by auto-detecting project structure:
 
 ```bash
-archon init --preset clean
+archon init
 ```
 
-This creates an `archon.config.json` file defining your project's layer hierarchy and boundary rules.
+Pass `--force` (`-f`) to overwrite an existing `archon.config.json`.
 
 ### 2. Inspect Your Configuration
+
 ```json
 {
-  "$schema": "https://archon.dev/schema.v1.json",
-  "version": "1.0",
+  "version": "1",
+  "root": ".",
+  "ignore": [
+    "**/node_modules/**",
+    "**/target/**",
+    "**/dist/**",
+    "**/.git/**",
+    "**/vendor/**",
+    "**/__pycache__/**",
+    "**/.venv/**"
+  ],
   "layers": [
-    { "name": "domain", "match": "src/domain/**" },
-    { "name": "application", "match": "src/application/**" },
-    { "name": "infrastructure", "match": "src/infrastructure/**" },
-    { "name": "presentation", "match": "src/presentation/**" }
+    { "name": "domain", "patterns": ["**/domain/**"] },
+    { "name": "application", "patterns": ["**/application/**"] },
+    { "name": "infrastructure", "patterns": ["**/infrastructure/**"] },
+    { "name": "presentation", "patterns": ["**/presentation/**"] }
   ],
   "rules": [
-    { "from": "domain", "deny": ["application", "infrastructure", "presentation"] },
-    { "from": "application", "deny": ["infrastructure", "presentation"] },
-    { "from": "infrastructure", "deny": ["presentation"] }
-  ]
+    { "name": "domain-isolation", "from": "domain", "deny": ["application", "infrastructure", "presentation"], "severity": "error" },
+    { "name": "application-isolation", "from": "application", "deny": ["infrastructure", "presentation"], "severity": "error" },
+    { "name": "infrastructure-boundaries", "from": "infrastructure", "deny": ["presentation"], "severity": "warn" }
+  ],
+  "cycles": {
+    "enabled": true,
+    "severity": "error",
+    "max_depth": null,
+    "ignore_type_only": false
+  },
+  "public_api": {
+    "enabled": false,
+    "severity": "error",
+    "enforce_layer_facades": false
+  },
+  "baseline": {
+    "enabled": false,
+    "path": "archon.todo.json",
+    "fail_on_untracked": true
+  },
+  "require_ignore_reason": false
 }
 ```
 
-### 3. Run Architectural Audit
-Execute a verification sweep across your codebase:
+### 3. Run Architectural Check
+
+Execute validation across your repository:
 
 ```bash
 archon check
 ```
 
-Output:
-```
-ARCHON SENTINEL [v0.8.4]
-Scanning 1,420 source files across 4 architectural layers...
-
-✓ AST intermediate representation built in 3.8ms
-✓ 0 architectural layer violations detected
-✓ 0 circular dependency cycles found
-✓ Incremental cache updated (.archon/cache.bin)
-
-Status: PASSED [Duration: 4.12ms]
-```
+Archon exits with:
+- `0` when no blocking violations or cycles are found
+- `1` when boundary, public API, suppression, or cycle violations fail the check
+- `2` on configuration, CLI flag, or I/O errors
 
 ---
 
 ## Core Architectural Concepts
 
 ### Architectural Layers
-Layers represent logical tiers within your codebase defined by glob expressions. Every file in your repository is mapped to at most one layer according to declaration order.
-
-> [!NOTE]
-> If a file does not match any declared layer glob, it is considered unconstrained unless strict mode is enabled.
+Layers represent logical tiers defined by `name` and glob `patterns` arrays. Every file is matched against layers in configuration order.
 
 ### Boundary Rules
-Rules define directional dependency constraints between layers:
-- **`deny`:** Explicitly forbids imports from the source layer into target layers.
-- **`allow`:** Restricts imports strictly to the listed whitelist; any unlisted layer import triggers a violation.
+Rules define directional dependency constraints from a source layer (`from`):
+- **`deny`:** Target layers forbidden from being imported.
+- **`allow`:** Whitelist of target layers permitted to be imported.
+- **`to` + `mode`:** Single-target rule using `"allow"` or `"deny"`.
+- **`allowed_dependencies`:** Optional whitelist declared directly on a layer definition.
 
 ### Circular Dependency Cycles
-Archon executes Tarjan's Strongly Connected Components (SCC) algorithm to identify cycles at the file and symbol levels. Circular dependencies are rejected by default with exit code `2`.
+Archon runs Tarjan's Strongly Connected Components (SCC) algorithm to detect cycles. Cycle enforcement is controlled via the `cycles` block (`enabled`, `severity`, `max_depth`, `ignore_type_only`).
 
 ### Incremental Caching
-Archon stores BLAKE3 content hashes for all source files in `.archon/cache.bin`. Unchanged files skip AST reparsing, allowing subsequent runs on large repositories to finish in microseconds.
+Archon stores **XXH3** 64-bit content hashes and cached AST entities/edges in `.archon/cache/archon_cache.bin`. Pass `--no-cache` to `archon check` to bypass the cache, or run `archon cache clean` to remove cached files.

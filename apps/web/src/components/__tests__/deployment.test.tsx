@@ -3,7 +3,6 @@ import fs from 'fs';
 import path from 'path';
 
 describe('Cloudflare Pages & Static Platform Deployment Config (v1.0.0)', () => {
-  // Resolve paths relative to apps/web directory
   const webDir = path.resolve(__dirname, '../../..');
   const rootDir = path.resolve(webDir, '../..');
   const publicDir = path.resolve(webDir, 'public');
@@ -22,10 +21,10 @@ describe('Cloudflare Pages & Static Platform Deployment Config (v1.0.0)', () => 
       expect(content).toMatch(/pages_build_output_dir\s*=\s*"dist"/);
     });
 
-    it('specifies compatibility date and nodejs_compat flag', () => {
+    it('specifies compatibility date without unnecessary nodejs_compat flag', () => {
       const content = fs.readFileSync(wranglerPath, 'utf-8');
       expect(content).toMatch(/compatibility_date\s*=\s*"\d{4}-\d{2}-\d{2}"/);
-      expect(content).toMatch(/compatibility_flags\s*=\s*\[.*"nodejs_compat".*\]/);
+      expect(content).not.toContain('nodejs_compat');
     });
   });
 
@@ -45,20 +44,18 @@ describe('Cloudflare Pages & Static Platform Deployment Config (v1.0.0)', () => 
       expect(content).toContain('Permissions-Policy:');
     });
 
-    it('enforces a strict Content-Security-Policy permitting wasm-unsafe-eval and Google Fonts', () => {
+    it('enforces a strict self-hosted Content-Security-Policy with zero third-party font hosts', () => {
       const content = fs.readFileSync(headersPath, 'utf-8');
       const cspMatch = content.match(/Content-Security-Policy:\s*([^\r\n]+)/);
       expect(cspMatch).not.toBeNull();
       const csp = cspMatch![1];
 
-      // Script restrictions
       expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
-      // Font and style sources (Google Fonts)
-      expect(csp).toContain('https://fonts.googleapis.com');
-      expect(csp).toContain('https://fonts.gstatic.com');
-      // Connect restrictions
+      expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+      expect(csp).toContain("font-src 'self' data:");
+      expect(csp).not.toContain('fonts.googleapis.com');
+      expect(csp).not.toContain('fonts.gstatic.com');
       expect(csp).toContain("connect-src 'self'");
-      // Clickjacking and framing protections
       expect(csp).toContain("frame-ancestors 'none'");
       expect(csp).toContain("object-src 'none'");
     });
@@ -107,7 +104,6 @@ describe('Cloudflare Pages & Static Platform Deployment Config (v1.0.0)', () => 
       expect(target).toBe('/index.html');
       expect(status).toBe('200');
 
-      // Verify that known client-side application routes match the wildcard pattern
       const clientRoutes = ['/playground', '/docs', '/docs/getting-started', '/benchmarks'];
       for (const route of clientRoutes) {
         expect(route.startsWith('/')).toBe(true);
@@ -142,7 +138,6 @@ describe('Cloudflare Pages & Static Platform Deployment Config (v1.0.0)', () => 
         expect(fs.existsSync(routes)).toBe(true);
         expect(fs.existsSync(redirects)).toBe(true);
 
-        // Verify copied content matches public configuration
         const publicHeaders = fs.readFileSync(path.resolve(publicDir, '_headers'), 'utf-8');
         const distHeaders = fs.readFileSync(headers, 'utf-8');
         expect(distHeaders).toBe(publicHeaders);

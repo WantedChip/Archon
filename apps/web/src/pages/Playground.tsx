@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Zap, RefreshCw } from 'lucide-react';
 import { CommandHeader, TelemetryBadge, TacticalButton } from '../components/ui';
 import { useWasmArchon } from '../hooks/useWasmArchon';
@@ -38,31 +38,47 @@ export const Playground: React.FC<PlaygroundProps> = ({
   } = useWasmArchon(initialPresetId);
 
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialPresetId && initialPresetId !== activePresetId) {
+      loadPreset(initialPresetId);
+    }
+    // Only react when parent passes a new initialPresetId
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPresetId]);
 
   const handleNavigate = (file: string, line: number) => {
     setActiveFile(file);
     setHighlightedLine(line);
-    // Clear highlight after 2.5 seconds
-    setTimeout(() => setHighlightedLine(null), 2500);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightedLine(null), 2500);
   };
 
   return (
     <div className="space-y-6">
       {/* COMMAND DECK HEADER */}
       <CommandHeader
-        eyebrow="[IN-BROWSER WASM ENVIRONMENT // CLIENT-SIDE AST ENGINE]"
+        as="h1"
+        eyebrow="[CLIENT-SIDE TYPESCRIPT SIMULATION // BROWSER SANDBOX]"
         title="Interactive Architectural Playground"
-        description="Write and test architectural rules directly in your browser powered by archon-wasm with sub-10ms reactivity."
+        description="Experiment with Archon config rules, cycle detection, and blast-radius analysis in a client-side TypeScript simulation. For full native Tree-Sitter AST parsing, use the Rust CLI or LSP."
         telemetry={
           <div className="flex items-center gap-2">
             <TelemetryBadge
               status="success"
               size="xs"
               dot
-              label={isEvaluating ? 'EVALUATING AST...' : 'WASM ENGINE READY'}
+              label={isEvaluating ? 'EVALUATING...' : 'ENGINE READY'}
             />
             <span className="text-[11px] font-mono text-[#64748B]">
-              Latency: <span className="text-[#00E599] font-bold">{evaluationTimeMs}ms</span>
+              Eval Time: <span className="text-[#00E599] font-bold">{evaluationTimeMs}ms</span>
             </span>
           </div>
         }
@@ -82,7 +98,7 @@ export const Playground: React.FC<PlaygroundProps> = ({
               icon={<Zap className="w-3.5 h-3.5" />}
               onClick={triggerEvaluation}
             >
-              Evaluate AST
+              Evaluate Rules
             </TacticalButton>
           </div>
         }
@@ -97,7 +113,6 @@ export const Playground: React.FC<PlaygroundProps> = ({
 
       {/* DUAL-PANE WORKSPACE: CODE EDITOR + GRAPH CANVAS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[520px]">
-        {/* LEFT PANE: MULTI-FILE CODE EDITOR */}
         <div className="lg:col-span-6 flex flex-col h-[520px]">
           <EditorPane
             files={virtualFiles}
@@ -111,7 +126,6 @@ export const Playground: React.FC<PlaygroundProps> = ({
           />
         </div>
 
-        {/* RIGHT PANE: INTERACTIVE GRAPH CANVAS */}
         <div className="lg:col-span-6 flex flex-col h-[520px]">
           <GraphCanvas
             graphData={graphData}

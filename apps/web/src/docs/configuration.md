@@ -1,180 +1,214 @@
 # Configuration Guide
 
-Archon uses a declarative JSON schema defined in `archon.config.json` at your repository root. This guide provides an exhaustive reference for configuring layer match patterns, directional rules, public API facades, and inline bypass directives.
+Archon reads a declarative configuration file (`archon.config.json`, `archon.config.yaml`, or `archon.config.yml`) matching the `ArchonConfig` schema defined in `crates/archon-core/src/config/schema.rs`.
 
 ---
 
-## Schema Overview
-
-Add `$schema` to your configuration file to enable real-time validation and autocompletion in VS Code, Cursor, and JetBrains editors:
+## Complete Schema Example
 
 ```json
 {
-  "$schema": "https://archon.dev/schema.v1.json",
-  "version": "1.0",
+  "version": "1",
+  "root": ".",
+  "ignore": [
+    "**/node_modules/**",
+    "**/target/**",
+    "**/dist/**",
+    "**/.git/**",
+    "**/vendor/**",
+    "**/__pycache__/**",
+    "**/.venv/**"
+  ],
   "layers": [
     {
       "name": "domain",
-      "match": "src/domain/**",
+      "patterns": ["src/domain/**"],
       "description": "Core business entities and domain logic"
     },
     {
       "name": "application",
-      "match": ["src/application/**", "src/use-cases/**"],
-      "description": "Orchestration, commands, queries, and ports"
+      "patterns": ["src/application/**", "src/use-cases/**"],
+      "description": "Orchestration, commands, queries, and ports",
+      "allowed_dependencies": ["domain"]
     },
     {
       "name": "infrastructure",
-      "match": "src/infrastructure/**",
+      "patterns": ["src/infrastructure/**"],
       "facade": "src/infrastructure/index.ts",
       "description": "Database adapters, external APIs, and persistence"
     },
     {
       "name": "presentation",
-      "match": ["src/presentation/**", "src/controllers/**"],
-      "description": "HTTP handlers, GraphQL resolvers, and UI components"
+      "patterns": ["src/presentation/**", "src/controllers/**"],
+      "description": "HTTP handlers, resolvers, and UI components"
     }
   ],
   "rules": [
     {
+      "name": "domain-isolation",
       "from": "domain",
       "deny": ["application", "infrastructure", "presentation"],
-      "description": "Domain entities must remain pure and free from outward dependencies"
+      "severity": "error",
+      "message": "Domain entities must remain free from outward dependencies"
     },
     {
+      "name": "application-isolation",
       "from": "application",
       "deny": ["infrastructure", "presentation"],
-      "description": "Application services depend only on domain interfaces"
+      "severity": "error",
+      "message": "Application services depend only on domain interfaces"
     },
     {
+      "name": "infrastructure-boundaries",
       "from": "infrastructure",
       "deny": ["presentation"],
-      "description": "Infrastructure must never depend on UI or presentation controllers"
+      "severity": "warn",
+      "message": "Infrastructure should not depend on UI or presentation controllers"
     }
   ],
-  "ignore": [
-    "**/node_modules/**",
-    "**/dist/**",
-    "**/*.test.ts",
-    "**/*.spec.ts",
-    "**/__mocks__/**"
-  ],
-  "baseline": "archon.todo.json",
-  "settings": {
-    "allow_cycles": false,
-    "strict": true,
-    "incremental_cache": true
-  }
+  "cycles": {
+    "enabled": true,
+    "severity": "error",
+    "max_depth": null,
+    "ignore_type_only": false
+  },
+  "public_api": {
+    "enabled": false,
+    "severity": "error",
+    "entry_points": [],
+    "enforce_layer_facades": false
+  },
+  "baseline": {
+    "enabled": false,
+    "path": "archon.todo.json",
+    "fail_on_untracked": true
+  },
+  "require_ignore_reason": false
 }
 ```
+
+---
+
+## Root Configuration Fields
+
+| Property | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `$schema` | `string` | omitted | Optional JSON Schema URI for editor validation. |
+| `version` | `string` | `"1"` | Schema specification version. |
+| `root` | `string` | `"."` | Root directory for path resolution. |
+| `ignore` | `string[]` | common build/dep globs | Glob patterns excluded during scanning. |
+| `layers` | `LayerDefinition[]` | `[]` | Architectural layer definitions. |
+| `rules` | `RuleDefinition[]` | `[]` | Directional dependency boundary rules. |
+| `cycles` | `CyclesConfig` | `{ enabled: true, severity: "error", ... }` | Circular dependency detection settings. |
+| `public_api` | `PublicApiConfig` | `{ enabled: false, ... }` | Public API and facade enforcement settings. |
+| `baseline` | `BaselineConfig` | `{ enabled: false, path: "archon.todo.json", fail_on_untracked: true }` | Legacy violation baseline tracking. |
+| `require_ignore_reason` | `boolean` | `false` | Require an explicit justification on inline ignore pragmas. |
 
 ---
 
 ## Layer Definitions (`layers`)
 
-The `layers` array establishes the structural boundaries of your project. Each layer entry supports the following properties:
-
 | Property | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `name` | `string` | **Yes** | Unique identifier for the layer (e.g. `domain`, `infra`). |
-| `match` | `string \| string[]` | **Yes** | Glob pattern or array of globs matching source files. |
-| `facade` | `string` | No | Optional public entrypoint file (e.g. `index.ts`). External layers can only import from this facade. |
-| `description` | `string` | No | Human-readable explanation displayed in diagnostics and diagrams. |
-
-### Glob Pattern Rules
-
-1. **Deterministic Precedence:** If a file matches multiple layer globs, it is assigned to the **first** layer declared in the `layers` array.
-2. **Recursive Matching (`**`):** `src/domain/**` matches any file under `src/domain/` at any nesting depth.
-3. **Negation (`!`):** Prefix a glob with `!` to exclude specific paths from a layer:
-   ```json
-   {
-     "name": "domain",
-     "match": ["src/domain/**", "!src/domain/**/*.mock.ts"]
-   }
-   ```
+| `name` | `string` | **Yes** | Unique identifier for the layer (e.g. `domain`, `infrastructure`). |
+| `patterns` | `string[]` | No (default `[]`) | Glob patterns matching source files belonging to this layer. |
+| `description` | `string` | No | Optional human-readable description. |
+| `facade` | `string` | No | Optional explicit facade entry point (e.g. `src/domain/index.ts`). |
+| `allowed_dependencies` | `string[]` | No | Optional whitelist of layers this layer may import. |
+| `parent` | `string` | No | Optional parent layer for hierarchical architectures. |
 
 ---
 
 ## Boundary Rules (`rules`)
 
-The `rules` array enforces architectural directional flow. Each rule defines constraints originating from a `from` layer:
+| Property | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `string` | No | Optional rule identifier shown in diagnostics and SARIF. |
+| `from` | `string` | **Yes** | Source layer originating the dependency. |
+| `allow` | `string[]` | No | Target layers explicitly permitted for `from`. |
+| `deny` | `string[]` | No | Target layers explicitly forbidden for `from`. |
+| `to` | `string` | No | Single target layer (paired with `mode`). |
+| `mode` | `"allow" \| "deny"` | No | Enforcement mode when `to` is specified. |
+| `severity` | `"error" \| "warn" \| "info" \| "off"` | No (`"error"`) | Diagnostic severity level. |
+| `message` | `string` | No | Optional custom diagnostic message. |
 
-### Deny Rules
-Specifies target layers that the source layer is forbidden from importing:
+### Deny Example
 ```json
 {
+  "name": "domain-no-infra",
   "from": "domain",
-  "deny": ["infrastructure", "presentation"]
+  "deny": ["infrastructure", "presentation"],
+  "severity": "error",
+  "message": "Domain must not import infrastructure or presentation"
 }
 ```
-If a file in `domain` imports any module belonging to `infrastructure` or `presentation`, Archon reports a boundary violation:
-```
-[ERROR] ArchonBoundaryViolation: Layer 'domain' is forbidden from importing layer 'infrastructure'
-  --> src/domain/user.ts:4:1
-   |
- 4 | import { PostgresConnection } from '../infrastructure/db';
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-```
 
-### Allow (Whitelist) Rules
-When `allow` is provided instead of `deny`, Archon treats the layer as strictly whitelist-only. Imports into any layer not explicitly listed in `allow` are treated as violations:
+### Allow (Whitelist) Example
 ```json
 {
+  "name": "presentation-allowlist",
   "from": "presentation",
-  "allow": ["application", "domain"]
+  "allow": ["application", "domain"],
+  "severity": "error"
 }
 ```
 
-> [!IMPORTANT]
-> A rule cannot contain both `deny` and `allow` for the same `from` declaration. Choose either a blacklist or whitelist model for each layer.
+---
+
+## Circular Dependencies (`cycles`)
+
+| Property | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `boolean` | `true` | Enable or disable circular dependency detection. |
+| `severity` | `"error" \| "warn" \| "info" \| "off"` | `"error"` | Diagnostic severity for detected cycles. |
+| `max_depth` | `number \| null` | `null` | Maximum cycle search depth (`null` means unbounded). |
+| `ignore_type_only` | `boolean` | `false` | Ignore cycles formed solely by type-only imports. |
 
 ---
 
-## Public API & Facade Enforcement
+## Public API & Facade Enforcement (`public_api`)
 
-To prevent encapsulation leaks, Archon allows designating a `facade` for any layer:
-
-```json
-{
-  "name": "infrastructure",
-  "match": "src/infrastructure/**",
-  "facade": "src/infrastructure/index.ts"
-}
-```
-
-When an external layer imports from `infrastructure`, it is permitted to import only from `src/infrastructure/index.ts`. Deep imports into internal files (e.g. `import { db } from '../infrastructure/internal/pool.ts'`) trigger a `FacadeViolation`.
+| Property | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `boolean` | `false` | Enable public API visibility enforcement. |
+| `severity` | `"error" \| "warn" \| "info" \| "off"` | `"error"` | Diagnostic severity for visibility violations. |
+| `entry_points` | `string[]` | `[]` | Public surface entry point paths. |
+| `enforce_layer_facades` | `boolean` | `false` | Enforce cross-layer imports through designated `facade` entry points. |
 
 ---
 
-## Inline Directives & Scoped Pragmas
+## Baseline Tracking (`baseline`)
 
-For legitimate exceptions or pragmatic legacy migration, Archon provides inline pragma comments.
+| Property | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `enabled` | `boolean` | `false` | Enable baseline violation tracking. |
+| `path` | `string` | `"archon.todo.json"` | Path to the baseline snapshot JSON file. |
+| `fail_on_untracked` | `boolean` | `true` | Fail checks when new untracked violations appear. |
 
-### 1. Layer Ignore Pragma
-Bypass a boundary violation for the immediately following import statement:
+---
+
+## Inline Suppression Pragmas
+
+Archon supports scoped comment directives in source files (both hyphenated `archon-ignore-*` and underscore `archon_ignore_*` forms):
+
+- **`archon-ignore-line`** (or `archon-ignore`): Suppresses matching violations on the **same line**.
+- **`archon-ignore-next-line`**: Suppresses matching violations on the **immediately following line**.
+- **`archon-ignore-file`**: Suppresses matching violations across the **entire file**.
+
+### Examples
 
 ```typescript
-// archon:ignore infrastructure
+// archon-ignore-next-line domain-isolation: legacy adapter migration (#412)
 import { LegacyDatabaseAdapter } from '../infrastructure/legacyDb';
+
+import { OtherLegacy } from '../infrastructure/other'; // archon-ignore-line domain-isolation -- temporary bridge
 ```
 
-### 2. Cycle Bypass Pragma
-Acknowledge and bypass a circular dependency on an intentional mutual coupling:
+File-level suppression scoped to a single rule:
 
 ```typescript
-// archon:allow-cycle
-import { CircularReference } from './parent';
-```
-
-### 3. Multi-Line Scoped Block
-Bypass all architectural checks across a block of imports:
-
-```typescript
-/* archon:ignore-start */
-import { DeepAdapterA } from '../infrastructure/adapterA';
-import { DeepAdapterB } from '../infrastructure/adapterB';
-/* archon:ignore-end */
+// archon-ignore-file cycles: intentional mutual registry
 ```
 
 > [!TIP]
-> All inline bypass directives are recorded in SARIF 2.1.0 output as `suppressedRules`, giving engineering leads clear visibility into architectural exemptions during code review.
+> Set `"require_ignore_reason": true` in `archon.config.json` to reject inline pragmas that omit an explicit justification reason.

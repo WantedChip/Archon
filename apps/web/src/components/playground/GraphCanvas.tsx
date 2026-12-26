@@ -15,22 +15,101 @@ export interface GraphCanvasProps {
   onSelectNode: (nodeId: string | null) => void;
 }
 
+const NODE_WIDTH = 150;
+const NODE_HEIGHT = 58;
+const FALLBACK_PALETTE = ['#00E599', '#38BDF8', '#FF6B35', '#FBBF24', '#A78BFA', '#F472B6'];
+
+/**
+ * Matches `archon-core::graph::export::layer_color` palette deterministically.
+ */
 export function getLayerColor(layer?: string): string {
-  if (!layer) return '#64748B'; // Unassigned Slate
-  const l = layer.toLowerCase();
-  if (l.includes('domain') || l.includes('core') || l.includes('kernel') || l.includes('module')) {
-    return '#38BDF8'; // Domain / Core: Blue/Cyan
+  if (!layer) return '#64748B';
+  const lower = layer.toLowerCase();
+  if (
+    lower.includes('domain') ||
+    lower.includes('core') ||
+    lower.includes('entity') ||
+    lower.includes('model')
+  ) {
+    return '#00E599'; // Radar Emerald
   }
-  if (l.includes('app') || l.includes('port') || l.includes('order')) {
-    return '#A855F7'; // Application / Ports: Purple
+  if (
+    lower.includes('infra') ||
+    lower.includes('db') ||
+    lower.includes('database') ||
+    lower.includes('repo') ||
+    lower.includes('storage')
+  ) {
+    return '#38BDF8'; // Telemetry Cyan
   }
-  if (l.includes('infra') || l.includes('adapter') || l.includes('db')) {
-    return '#FBBF24'; // Infrastructure / Adapters: Amber
+  if (
+    lower.includes('ui') ||
+    lower.includes('api') ||
+    lower.includes('presentation') ||
+    lower.includes('route') ||
+    lower.includes('controller') ||
+    lower.includes('view')
+  ) {
+    return '#FF6B35'; // Sentinel Ember
   }
-  if (l.includes('ui') || l.includes('present') || l.includes('shared')) {
-    return '#00E599'; // UI / Presentation: Emerald
+  if (
+    lower.includes('app') ||
+    lower.includes('service') ||
+    lower.includes('usecase') ||
+    lower.includes('handler')
+  ) {
+    return '#FBBF24'; // Sentinel Amber
   }
-  return '#64748B';
+  if (
+    lower.includes('util') ||
+    lower.includes('common') ||
+    lower.includes('shared') ||
+    lower.includes('lib')
+  ) {
+    return '#A78BFA'; // Obsidian Purple
+  }
+  if (lower.includes('test') || lower.includes('mock') || lower.includes('fixture')) {
+    return '#2DD4BF'; // Obsidian Teal
+  }
+  let hash = 0;
+  for (let i = 0; i < lower.length; i++) {
+    hash = (hash + lower.charCodeAt(i)) >>> 0;
+  }
+  return FALLBACK_PALETTE[hash % FALLBACK_PALETTE.length];
+}
+
+/**
+ * Intersects a ray starting at rectangle center `(cx, cy)` pointing toward `(tx, ty)`
+ * with the rectangle boundary (`w × h`), padded outward by `pad` px so arrow markers
+ * sit cleanly outside node borders.
+ */
+function clipToNodeRect(
+  cx: number,
+  cy: number,
+  tx: number,
+  ty: number,
+  w = NODE_WIDTH,
+  h = NODE_HEIGHT,
+  pad = 2
+): { x: number; y: number } {
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+
+  const halfW = w / 2 + pad;
+  const halfH = h / 2 + pad;
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+
+  const scale =
+    absDx * halfH > absDy * halfW
+      ? halfW / (absDx || 1)
+      : halfH / (absDy || 1);
+
+  return {
+    x: cx + dx * scale,
+    y: cy + dy * scale,
+  };
 }
 
 export const GraphCanvas: React.FC<GraphCanvasProps> = ({
@@ -47,7 +126,23 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
 
   const { nodes, edges } = graphData;
 
-  // Set of node IDs in the blast radius
+  // Dynamic legend derived from active graph layers
+  const activeLayers = useMemo(() => {
+    const seen = new Set<string>();
+    const layers: { name: string; color: string }[] = [];
+    for (const node of nodes) {
+      const name = node.layer || 'unassigned';
+      if (!seen.has(name)) {
+        seen.add(name);
+        layers.push({
+          name,
+          color: node.layer ? getLayerColor(node.layer) : '#64748B',
+        });
+      }
+    }
+    return layers;
+  }, [nodes]);
+
   const impactedNodeIds = useMemo(() => {
     const set = new Set<string>();
     if (blastRadius) {
@@ -62,31 +157,26 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
     return set;
   }, [blastRadius]);
 
-  // Compute 2D node layout positions
   const nodePositions = useMemo(() => {
     const positions = new Map<string, { x: number; y: number; layer: string }>();
     if (nodes.length === 0) return positions;
 
-    // Check if cyclic trap or non-layered layout
     const layers = Array.from(new Set(nodes.map((n) => n.layer || 'unassigned')));
     const isCircularLayout = layers.length <= 1 || nodes.length <= 3;
 
     if (isCircularLayout) {
-      // Ring layout centered in view
       const centerX = 320;
       const centerY = 220;
       const radius = Math.min(180, Math.max(120, nodes.length * 40));
       nodes.forEach((node, index) => {
         const angle = (index / nodes.length) * 2 * Math.PI - Math.PI / 2;
         positions.set(node.id, {
-          x: centerX + radius * Math.cos(angle) - 70,
-          y: centerY + radius * Math.sin(angle) - 30,
+          x: centerX + radius * Math.cos(angle) - NODE_WIDTH / 2,
+          y: centerY + radius * Math.sin(angle) - NODE_HEIGHT / 2,
           layer: node.layer || 'unassigned',
         });
       });
     } else {
-      // Columnar layered architecture layout
-      // Order layers: UI -> Application -> Domain -> Infrastructure
       const layerRank = (l: string): number => {
         const low = l.toLowerCase();
         if (low.includes('ui') || low.includes('present')) return 0;
@@ -108,20 +198,19 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         const rowIdx = layerCounts.get(layer) ?? 0;
         layerCounts.set(layer, rowIdx + 1);
 
-        const x = 60 + colIdx * 190;
-        const y = 60 + rowIdx * 100;
-
-        positions.set(node.id, { x, y, layer });
+        positions.set(node.id, {
+          x: 60 + colIdx * 190,
+          y: 60 + rowIdx * 100,
+          layer,
+        });
       });
     }
 
     return positions;
   }, [nodes]);
 
-  // Pan interaction handlers
   const handleMouseDown = (e: React.MouseEvent) => {
     if (e.button === 0) {
-      // Left click
       setIsPanning(true);
       setStartPan({ x: e.clientX - pan.x, y: e.clientY - pan.y });
     }
@@ -162,8 +251,9 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         <div className="flex items-center gap-1.5">
           {selectedNode && (
             <button
+              type="button"
               onClick={() => onSelectNode(null)}
-              className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#FF6B35]/20 text-[#FF6B35] border border-[#FF6B35]/40 rounded hover:bg-[#FF6B35]/30 transition-colors"
+              className="flex items-center gap-1 px-2 py-0.5 text-[11px] bg-[#FF6B35]/20 text-[#FF6B35] border border-[#FF6B35]/40 rounded hover:bg-[#FF6B35]/30 transition-colors cursor-pointer"
               title="Clear blast-radius selection"
             >
               <Crosshair className="w-3 h-3" />
@@ -173,24 +263,27 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
 
           <div className="flex items-center bg-[#151821] border border-[#1E222D] rounded-[4px] p-0.5">
             <button
+              type="button"
               onClick={() => setZoom((z) => Math.min(2.5, z + 0.15))}
-              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] rounded"
+              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] rounded cursor-pointer"
               title="Zoom in"
               aria-label="Zoom in"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => setZoom((z) => Math.max(0.4, z - 0.15))}
-              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] rounded"
+              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] rounded cursor-pointer"
               title="Zoom out"
               aria-label="Zoom out"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={handleResetView}
-              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] rounded"
+              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] rounded cursor-pointer"
               title="Fit view"
               aria-label="Reset zoom and view"
             >
@@ -212,9 +305,10 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
           ref={svgRef}
           className="w-full h-full"
           style={{ minHeight: '380px' }}
+          role="img"
+          aria-label="Interactive dependency graph"
         >
           <defs>
-            {/* Standard directional arrow marker */}
             <marker
               id="arrowhead-normal"
               markerWidth="8"
@@ -226,7 +320,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
               <polygon points="0 0, 8 3, 0 6" fill="#94A3B8" />
             </marker>
 
-            {/* Pulsating violation arrowhead marker */}
             <marker
               id="arrowhead-violation"
               markerWidth="10"
@@ -238,7 +331,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
               <polygon points="0 0, 10 4, 0 8" fill="#FF4D4D" />
             </marker>
 
-            {/* Blast radius arrowhead marker */}
             <marker
               id="arrowhead-impact"
               markerWidth="8"
@@ -251,19 +343,26 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
             </marker>
           </defs>
 
-          {/* TRANSFORM GROUP (PAN & ZOOM) */}
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-            {/* DEPENDENCY EDGES */}
+            {/* DEPENDENCY EDGES (clipped to node rectangle boundaries) */}
             {edges.map((edge, idx) => {
               const srcPos = nodePositions.get(edge.source);
               const tgtPos = nodePositions.get(edge.target);
               if (!srcPos || !tgtPos) return null;
 
-              // Card dimensions: width ~150, height ~56
-              const x1 = srcPos.x + 75;
-              const y1 = srcPos.y + 28;
-              const x2 = tgtPos.x + 75;
-              const y2 = tgtPos.y + 28;
+              const srcCx = srcPos.x + NODE_WIDTH / 2;
+              const srcCy = srcPos.y + NODE_HEIGHT / 2;
+              const tgtCx = tgtPos.x + NODE_WIDTH / 2;
+              const tgtCy = tgtPos.y + NODE_HEIGHT / 2;
+
+              const dx = tgtCx - srcCx;
+              const dy = tgtCy - srcCy;
+              const cx = (srcCx + tgtCx) / 2 - dy * 0.15;
+              const cy = (srcCy + tgtCy) / 2 + dx * 0.15;
+
+              // Clip endpoints against node rects along Bezier start/end tangent directions
+              const startPt = clipToNodeRect(srcCx, srcCy, cx, cy, NODE_WIDTH, NODE_HEIGHT, 0);
+              const endPt = clipToNodeRect(tgtCx, tgtCy, cx, cy, NODE_WIDTH, NODE_HEIGHT, 2);
 
               const isViolation = edge.is_violation;
               const isCycle = edge.is_cycle;
@@ -272,26 +371,20 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                 impactedNodeIds.has(edge.source) &&
                 impactedNodeIds.has(edge.target);
 
-              // Quadratic curve control point
-              const dx = x2 - x1;
-              const dy = y2 - y1;
-              const cx = (x1 + x2) / 2 - dy * 0.15;
-              const cy = (y1 + y2) / 2 + dx * 0.15;
-
               return (
                 <g key={`edge-${idx}-${edge.source}-${edge.target}`}>
                   <path
-                    d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
+                    d={`M ${startPt.x} ${startPt.y} Q ${cx} ${cy} ${endPt.x} ${endPt.y}`}
                     fill="none"
                     stroke={
                       isViolation || isCycle
                         ? '#FF4D4D'
                         : isImpactEdge
                         ? '#FF6B35'
-                        : '#2D3445'
+                        : '#475569'
                     }
                     strokeWidth={isViolation || isCycle ? 2.5 : isImpactEdge ? 2 : 1.5}
-                    strokeDasharray={isCycle ? '5,4' : undefined}
+                    strokeDasharray={isCycle ? '5,4' : edge.kind === 'TypeOnlyImport' ? '3,3' : undefined}
                     markerEnd={
                       isViolation || isCycle
                         ? 'url(#arrowhead-violation)'
@@ -306,7 +399,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                     }
                   />
 
-                  {/* Violation badge on edge midpoint */}
                   {(isViolation || isCycle) && (
                     <g transform={`translate(${cx}, ${cy})`}>
                       <rect
@@ -335,7 +427,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
               );
             })}
 
-            {/* NODES */}
+            {/* KEYBOARD-ACCESSIBLE NODES */}
             {nodes.map((node) => {
               const pos = nodePositions.get(node.id);
               if (!pos) return null;
@@ -343,47 +435,49 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
               const isSelected = selectedNode === node.id;
               const isImpacted = impactedNodeIds.has(node.id);
               const layerColor = getLayerColor(node.layer);
-
-              // Dim nodes if blast radius selection is active and this node is not affected
               const isDimmed = Boolean(selectedNode && !isImpacted);
+
+              const handleToggle = () => onSelectNode(isSelected ? null : node.id);
 
               return (
                 <g
                   key={node.id}
                   transform={`translate(${pos.x}, ${pos.y})`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Select ${node.id}${node.layer ? ` in layer ${node.layer}` : ''} for blast-radius analysis`}
+                  aria-pressed={isSelected}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSelectNode(isSelected ? null : node.id);
+                    handleToggle();
                   }}
-                  className="cursor-pointer transition-opacity duration-300"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleToggle();
+                    }
+                  }}
+                  className="cursor-pointer transition-opacity duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6B35]"
                   style={{ opacity: isDimmed ? 0.25 : 1 }}
                 >
-                  {/* Node container card */}
                   <rect
-                    width="150"
-                    height="58"
+                    width={NODE_WIDTH}
+                    height={NODE_HEIGHT}
                     rx="6"
                     fill="#0E1015"
-                    stroke={
-                      isSelected
-                        ? '#FF6B35'
-                        : isImpacted
-                        ? '#FF6B35'
-                        : layerColor
-                    }
+                    stroke={isSelected || isImpacted ? '#FF6B35' : layerColor}
                     strokeWidth={isSelected ? 2.5 : isImpacted ? 2 : 1.2}
                     className="shadow-md transition-all duration-200 hover:brightness-125"
                   />
 
-                  {/* Top layer bar */}
                   <rect
-                    width="150"
+                    width={NODE_WIDTH}
                     height="3"
                     rx="1.5"
                     fill={isSelected || isImpacted ? '#FF6B35' : layerColor}
                   />
 
-                  {/* Layer badge label */}
                   <text
                     x="10"
                     y="18"
@@ -396,7 +490,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                     {(node.layer || 'UNASSIGNED').toUpperCase()}
                   </text>
 
-                  {/* File / Symbol Name */}
                   <text
                     x="10"
                     y="36"
@@ -408,7 +501,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                     {node.name.length > 16 ? node.name.slice(0, 15) + '…' : node.name}
                   </text>
 
-                  {/* Subtitle / path */}
                   <text
                     x="10"
                     y="49"
@@ -419,7 +511,6 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                     {node.id.length > 20 ? '…' + node.id.slice(-18) : node.id}
                   </text>
 
-                  {/* Selection indicator pill */}
                   {isSelected && (
                     <circle cx="138" cy="18" r="4" fill="#FF6B35" />
                   )}
@@ -457,36 +548,37 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
               </div>
             </div>
             <div className="text-[10px] text-[#94A3B8]">
-              Impacts <span className="text-[#FF6B35] font-bold">{blastRadius.statistics.affected_percentage}%</span> of workspace files
+              Impacts{' '}
+              <span className="text-[#FF6B35] font-bold">
+                {blastRadius.statistics.affected_percentage}%
+              </span>{' '}
+              of workspace files
             </div>
           </div>
         )}
       </div>
 
-      {/* FOOTER LEGEND */}
-      <div className="flex flex-wrap items-center justify-between px-3 py-1.5 bg-[#08090C] border-t border-[#1E222D] text-[11px] font-mono text-[#64748B]">
-        <div className="flex items-center gap-3">
+      {/* DYNAMIC FOOTER LEGEND */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-[#08090C] border-t border-[#1E222D] text-[11px] font-mono text-[#64748B]">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-[#94A3B8]">LAYERS:</span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-[#38BDF8]" />
-            <span className="text-[#F1F5F9]">Domain</span>
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-[#A855F7]" />
-            <span className="text-[#F1F5F9]">Application</span>
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-[#FBBF24]" />
-            <span className="text-[#F1F5F9]">Infrastructure</span>
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-[#00E599]" />
-            <span className="text-[#F1F5F9]">UI</span>
-          </span>
+          {activeLayers.length === 0 ? (
+            <span className="text-[#64748B]">None</span>
+          ) : (
+            activeLayers.map((layer) => (
+              <span key={layer.name} className="flex items-center gap-1">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: layer.color }}
+                />
+                <span className="text-[#F1F5F9] capitalize">{layer.name}</span>
+              </span>
+            ))
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[#64748B]">Click any node to calculate blast radius</span>
+          <span className="text-[#64748B]">Click or press Enter on any node for blast radius</span>
         </div>
       </div>
     </div>

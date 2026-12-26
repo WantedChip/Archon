@@ -9,7 +9,7 @@ import {
   Check,
 } from 'lucide-react';
 import { TelemetryBadge } from '../ui/TelemetryBadge';
-import { DiagnosticItem } from '../../services/archonEngine';
+import { DiagnosticItem, normalizePath } from '../../services/archonEngine';
 
 export interface EditorPaneProps {
   files: Record<string, string>;
@@ -37,14 +37,23 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
   const [copied, setCopied] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tabRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const fileList = Object.keys(files);
   const currentContent = files[activeFile] ?? '';
   const lines = currentContent.split('\n');
+  const normActive = normalizePath(activeFile);
 
-  // Find diagnostics for the active file
+  // Exact normalized path equality (avoid false positives from endsWith)
   const activeFileDiagnostics = diagnostics.filter(
-    (d) => d.file === activeFile || activeFile.endsWith(d.file) || d.file.endsWith(activeFile)
+    (d) => normalizePath(d.file) === normActive
   );
 
   const violatingLinesMap = new Map<number, DiagnosticItem[]>();
@@ -56,17 +65,22 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
 
   const hasViolations = activeFileDiagnostics.length > 0;
 
-  // Sync scrolling between textarea and line gutter
   const handleScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
     if (gutterRef.current) {
       gutterRef.current.scrollTop = e.currentTarget.scrollTop;
     }
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(currentContent);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) return;
+      await navigator.clipboard.writeText(currentContent);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
   };
 
   const handleCreateFile = () => {
@@ -78,10 +92,29 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     }
   };
 
-  // Scroll to highlighted line when triggered
+  const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (fileList.length === 0) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % fileList.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + fileList.length) % fileList.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = fileList.length - 1;
+    else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onSelectFile(fileList[idx]);
+      return;
+    }
+
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      onSelectFile(fileList[nextIdx]);
+      tabRefs.current[nextIdx]?.focus();
+    }
+  };
+
   useEffect(() => {
     if (highlightedLine && textareaRef.current) {
-      const lineHeight = 21; // roughly 21px line height for 13px mono
+      const lineHeight = 21;
       textareaRef.current.scrollTop = Math.max(0, (highlightedLine - 3) * lineHeight);
       if (gutterRef.current) {
         gutterRef.current.scrollTop = textareaRef.current.scrollTop;
@@ -93,31 +126,45 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     <div className="flex flex-col h-full bg-[#0E1015] border border-[#1E222D] rounded-[8px] overflow-hidden shadow-tactile">
       {/* MULTI-FILE TAB BAR */}
       <div className="flex items-center justify-between border-b border-[#1E222D] bg-[#08090C] px-2 pt-1.5 overflow-x-auto scrollbar-none">
-        <div className="flex items-center gap-1">
-          {fileList.map((file) => {
-            const isActive = file === activeFile;
-            const isConfig = file === 'archon.config.json';
+        <div
+          className="flex items-center gap-1"
+          role="tablist"
+          aria-label="Workspace files"
+        >
+          {fileList.map((file, idx) => {
+            const normFile = normalizePath(file);
+            const isActive = normFile === normActive;
+            const isConfig = normFile === 'archon.config.json';
             const fileDiags = diagnostics.filter(
-              (d) => d.file === file || file.endsWith(d.file) || d.file.endsWith(file)
+              (d) => normalizePath(d.file) === normFile
             );
             const isDirty = fileDiags.length > 0;
 
             return (
               <div
                 key={file}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                role="tab"
+                tabIndex={isActive ? 0 : -1}
+                aria-selected={isActive}
                 onClick={() => onSelectFile(file)}
-                className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-[6px] border-t border-x cursor-pointer text-xs font-mono transition-all duration-150 select-none ${
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={`group flex items-center gap-2 px-3 py-1.5 rounded-t-[6px] border-t border-x cursor-pointer text-xs font-mono transition-all duration-150 select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6B35] ${
                   isActive
                     ? 'bg-[#0E1015] border-[#2D3445] text-[#F1F5F9] font-medium shadow-sm'
                     : 'bg-transparent border-transparent text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151821]/50'
                 }`}
-                role="tab"
-                aria-selected={isActive}
               >
                 {isConfig ? (
-                  <Settings className={`w-3.5 h-3.5 ${isActive ? 'text-[#FF6B35]' : 'text-[#64748B]'}`} />
+                  <Settings
+                    className={`w-3.5 h-3.5 ${isActive ? 'text-[#FF6B35]' : 'text-[#64748B]'}`}
+                  />
                 ) : (
-                  <FileCode className={`w-3.5 h-3.5 ${isActive ? 'text-[#38BDF8]' : 'text-[#64748B]'}`} />
+                  <FileCode
+                    className={`w-3.5 h-3.5 ${isActive ? 'text-[#38BDF8]' : 'text-[#64748B]'}`}
+                  />
                 )}
 
                 <span className="truncate max-w-[140px]">{file}</span>
@@ -131,13 +178,14 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
 
                 {!isConfig && fileList.length > 1 && (
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onRemoveFile(file);
                     }}
-                    className="opacity-0 group-hover:opacity-100 hover:text-[#FF4D4D] transition-opacity ml-1 p-0.5 rounded"
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[#FF4D4D] transition-opacity ml-1 p-0.5 rounded cursor-pointer"
                     title="Delete file"
-                    aria-label={`Close ${file}`}
+                    aria-label={`Delete ${file}`}
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -162,24 +210,29 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
                 className="bg-[#151821] border border-[#2D3445] text-[#F1F5F9] text-xs font-mono px-2 py-0.5 rounded focus:outline-none focus:border-[#FF6B35] w-36"
               />
               <button
+                type="button"
                 onClick={handleCreateFile}
-                className="p-1 text-[#00E599] hover:bg-[#151821] rounded"
+                className="p-1 text-[#00E599] hover:bg-[#151821] rounded cursor-pointer"
                 title="Save file"
+                aria-label="Save new file"
               >
                 <Check className="w-3 h-3" />
               </button>
               <button
+                type="button"
                 onClick={() => setNewFileInputOpen(false)}
-                className="p-1 text-[#64748B] hover:text-[#FF4D4D] rounded"
+                className="p-1 text-[#64748B] hover:text-[#FF4D4D] rounded cursor-pointer"
                 title="Cancel"
+                aria-label="Cancel new file"
               >
                 <X className="w-3 h-3" />
               </button>
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setNewFileInputOpen(true)}
-              className="p-1.5 text-[#64748B] hover:text-[#F1F5F9] hover:bg-[#151821] rounded-[4px] transition-colors"
+              className="p-1.5 text-[#64748B] hover:text-[#F1F5F9] hover:bg-[#151821] rounded-[4px] transition-colors cursor-pointer"
               title="Add new file"
               aria-label="Add new file"
             >
@@ -191,8 +244,10 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
         {/* COPY CONTENT BUTTON */}
         <div className="flex items-center gap-2 pb-1.5">
           <button
+            type="button"
             onClick={handleCopy}
-            className="flex items-center gap-1 px-2 py-1 text-[11px] font-mono text-[#94A3B8] hover:text-[#F1F5F9] bg-[#151821] border border-[#1E222D] rounded-[4px] transition-colors"
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-mono text-[#94A3B8] hover:text-[#F1F5F9] bg-[#151821] border border-[#1E222D] rounded-[4px] transition-colors cursor-pointer"
+            aria-label="Copy file content"
           >
             {copied ? (
               <>
@@ -233,7 +288,6 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
 
       {/* CODE VIEWPORT & GUTTER */}
       <div className="relative flex-1 flex overflow-hidden bg-[#060709]">
-        {/* LINE NUMBER GUTTER */}
         <div
           ref={gutterRef}
           aria-hidden="true"
@@ -256,14 +310,15 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
                     : 'text-[#64748B]'
                 }`}
               >
-                {isViolating && <AlertTriangle className="w-2.5 h-2.5 text-[#FF4D4D] inline" />}
+                {isViolating && (
+                  <AlertTriangle className="w-2.5 h-2.5 text-[#FF4D4D] inline" />
+                )}
                 <span>{lineNum}</span>
               </div>
             );
           })}
         </div>
 
-        {/* CODE TEXTAREA */}
         <textarea
           ref={textareaRef}
           value={currentContent}
@@ -282,7 +337,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
         />
       </div>
 
-      {/* INLINE DIAGNOSTIC SQUIGGLE BANNER (FOR ACTIVE FILE) */}
+      {/* INLINE DIAGNOSTIC BANNER (FOR ACTIVE FILE) */}
       {hasViolations && (
         <div className="border-t border-[#FF4D4D]/30 bg-[#FF4D4D]/10 px-3 py-2 flex items-center justify-between text-xs font-mono">
           <div className="flex items-center gap-2 text-[#FF4D4D]">

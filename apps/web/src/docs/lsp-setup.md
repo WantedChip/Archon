@@ -1,40 +1,28 @@
 # Language Server Protocol (LSP) Setup
 
-Archon includes an embedded Language Server Protocol (LSP) daemon (`archon lsp`) that provides real-time architectural diagnostics, hover telemetry, and automated code-action quick-fixes directly inside your code editor.
+Archon includes an embedded Language Server Protocol daemon (`archon lsp`) communicating strictly over standard I/O (`stdin`/`stdout`) with no flags required.
 
 ---
 
 ## Editor Support Matrix
 
-| Editor / IDE | Status | Integration Method |
-| :--- | :---: | :--- |
-| **VS Code / Cursor** | Tier 1 | Archon VS Code Extension or manual stdio LSP config |
-| **Neovim** | Tier 1 | Built-in `vim.lsp` or `nvim-lspconfig` |
-| **IntelliJ / JetBrains** | Tier 1 | LSP4IJ / Generic LSP Plugin |
-| **Helix** | Tier 1 | `languages.toml` entry |
-| **Emacs** | Tier 2 | `eglot` or `lsp-mode` |
+| Editor / IDE | Integration Method |
+| :--- | :--- |
+| **VS Code / Cursor** | Generic stdio LSP client configuration pointing to `archon lsp` |
+| **Neovim** | Built-in `vim.lsp.start` |
+| **IntelliJ / JetBrains** | LSP4IJ / Generic LSP Plugin |
+| **Helix** | `languages.toml` entry |
 
 ---
 
 ## Visual Studio Code & Cursor
 
-### Installation
-Search for **Archon Architecture Sentinel** in the VS Code Marketplace or open your terminal:
-
-```bash
-code --install-extension wantedchip.archon-vscode
-```
-
-### Manual Configuration (`settings.json`)
-If using custom binary paths or running from source:
+Configure a stdio LSP client to launch:
 
 ```json
 {
   "archon.server.path": "archon",
-  "archon.server.extraArgs": ["lsp", "--stdio"],
-  "archon.trace.server": "messages",
-  "archon.diagnostics.onType": true,
-  "archon.hover.showBlastRadius": true
+  "archon.server.extraArgs": ["lsp"]
 }
 ```
 
@@ -45,20 +33,13 @@ If using custom binary paths or running from source:
 Add Archon to your Neovim Lua configuration using `vim.lsp.start`:
 
 ```lua
--- ~/.config/nvim/after/ftplugin/typescript.lua (or init.lua)
 vim.api.nvim_create_autocmd("FileType", {
   pattern = { "typescript", "typescriptreact", "javascript", "python", "go", "rust" },
   callback = function(args)
     vim.lsp.start({
       name = "archon-lsp",
-      cmd = { "archon", "lsp", "--stdio" },
-      root_dir = vim.fs.root(args.buf, { "archon.config.json", ".git" }),
-      settings = {
-        archon = {
-          strict = true,
-          hoverTelemetry = true,
-        },
-      },
+      cmd = { "archon", "lsp" },
+      root_dir = vim.fs.root(args.buf, { "archon.config.json", "archon.config.yaml", ".git" }),
     })
   end,
 })
@@ -68,12 +49,12 @@ vim.api.nvim_create_autocmd("FileType", {
 
 ## JetBrains / IntelliJ IDEA
 
-1. Navigate to **Settings** (`Ctrl+Alt+S` or `Cmd+,`) > **Languages & Frameworks** > **Language Server Protocol**.
-2. Click **Add Server (+)**:
+1. Open **Settings** > **Languages & Frameworks** > **Language Server Protocol** (or LSP4IJ).
+2. Add a server entry:
    - **Name:** `Archon LSP`
    - **File types:** `*.ts, *.tsx, *.js, *.py, *.go, *.rs`
-   - **Server launch command:** `archon lsp --stdio`
-3. Click **Apply** and reload the project.
+   - **Command:** `archon lsp`
+3. Apply and reload the project.
 
 ---
 
@@ -84,7 +65,7 @@ Add Archon to `~/.config/helix/languages.toml`:
 ```toml
 [language-server.archon]
 command = "archon"
-args = ["lsp", "--stdio"]
+args = ["lsp"]
 
 [[language]]
 name = "typescript"
@@ -100,29 +81,14 @@ language-servers = ["rust-analyzer", "archon"]
 ## In-Editor Features
 
 ### 1. Real-Time Diagnostics
-Violations are highlighted with red squiggly underlines the moment an unauthorized import is typed, accompanied by a precise diagnostic message:
+Violations appear as editor diagnostics on the offending import statement with rule name, source/target layers, and message.
 
+### 2. Code Actions (Quick-Fixes)
+Press `Ctrl+.` or `Cmd+.` on a diagnostic to invoke available quick-fixes, including inserting an inline suppression pragma:
+
+```typescript
+// archon-ignore-next-line domain-isolation: reason
 ```
-[archon] Forbidden layer boundary: Layer 'domain' cannot import from 'infrastructure'.
-         Defined in archon.config.json (Rule #1).
-```
-
-### 2. AST-Guided Code Actions (Quick-Fixes)
-Press `Ctrl+.` or `Cmd+.` on an unauthorized import line to activate automatic remediation:
-
-- **1-Click Facade Fix:** Automatically rewrites deep submodule imports to reference the target layer's designated facade index.
-- **Add Ignore Pragma:** Automatically inserts `// archon:ignore [layer]` above the problematic statement.
 
 ### 3. Hover Telemetry
-Hover your cursor over any `import` or `require` statement to display instant architectural context:
-
-```markdown
-┌────────────────────────────────────────────────────────┐
-│ ARCHON TELEMETRY: src/infrastructure/db.ts            │
-├────────────────────────────────────────────────────────┤
-│ • Layer: infrastructure                                │
-│ • Status: PERMITTED                                    │
-│ • Downstream Blast Radius: 8 dependents                │
-│ • Facade Export: Exported in src/infrastructure/index  │
-└────────────────────────────────────────────────────────┘
-```
+Hovering over an import statement displays layer information, boundary status, and downstream reachability context computed in memory.

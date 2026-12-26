@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Terminal,
   GitBranch,
@@ -104,8 +104,17 @@ export const TerminalDemo: React.FC<TerminalDemoProps> = ({
   const [currentStep, setCurrentStep] = useState(SCAN_STEPS.length - 1);
   const [isPlaying, setIsPlaying] = useState(autoPlay);
   const [isFixed, setIsFixed] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [isFixingAnimation, setIsFixingAnimation] = useState(false);
+  const fixTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (fixTimerRef.current) clearTimeout(fixTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Playback loop
   useEffect(() => {
@@ -148,7 +157,8 @@ export const TerminalDemo: React.FC<TerminalDemoProps> = ({
 
   const handleApplyFix = () => {
     setIsFixingAnimation(true);
-    setTimeout(() => {
+    if (fixTimerRef.current) clearTimeout(fixTimerRef.current);
+    fixTimerRef.current = setTimeout(() => {
       setIsFixed(true);
       setIsFixingAnimation(false);
       setCurrentStep(SCAN_STEPS.length - 1);
@@ -168,15 +178,17 @@ export const TerminalDemo: React.FC<TerminalDemoProps> = ({
   const fullTextOutput = visibleLines.join('\n');
 
   const handleCopy = async () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(fullTextOutput);
+      if (!navigator?.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
       }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(fullTextOutput);
+      setCopyState('copied');
+      copyTimerRef.current = setTimeout(() => setCopyState('idle'), 2000);
     } catch {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setCopyState('error');
+      copyTimerRef.current = setTimeout(() => setCopyState('idle'), 2500);
     }
   };
 
@@ -334,11 +346,13 @@ digraph ArchonArchitecture {
             title="Copy output"
             aria-label="Copy terminal output"
           >
-            {copied ? (
+            {copyState === 'copied' ? (
               <>
                 <Check className="w-3 h-3 text-[#00E599]" />
                 <span className="text-[10px] text-[#00E599] font-medium">COPIED</span>
               </>
+            ) : copyState === 'error' ? (
+              <span className="text-[10px] text-[#FF4D4D] font-medium">FAILED</span>
             ) : (
               <>
                 <Copy className="w-3 h-3" />

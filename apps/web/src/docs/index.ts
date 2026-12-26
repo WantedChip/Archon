@@ -1,10 +1,10 @@
 import gettingStartedMd from './getting-started.md?raw';
+import installationMd from './installation.md?raw';
 import configurationMd from './configuration.md?raw';
 import architecturalPresetsMd from './architectural-presets.md?raw';
 import cliReferenceMd from './cli-reference.md?raw';
 import lspSetupMd from './lsp-setup.md?raw';
 import ciBaselineMigrationMd from './ci-baseline-migration.md?raw';
-import installationMd from './installation.md?raw';
 import privacyMd from './privacy.md?raw';
 
 export { installationMd, privacyMd };
@@ -26,31 +26,59 @@ export interface DocArticle {
 }
 
 /**
+ * Strips basic inline markdown formatting from heading text for stable anchor IDs.
+ */
+export function stripHeadingMarkdown(text: string): string {
+  return text.replace(/[*_`]/g, '').trim();
+}
+
+/**
+ * Creates a deterministic, deduplicated heading-slug generator shared between
+ * DocViewer, Table of Contents extraction, and SearchModal.
+ */
+export function createHeadingSlugger(): (rawText: string) => string {
+  const counts = new Map<string, number>();
+
+  return (rawText: string): string => {
+    const clean = stripHeadingMarkdown(rawText);
+    const base =
+      clean
+        .toLowerCase()
+        .replace(/[^\w\s-]/g, '')
+        .replace(/\s+/g, '-') || 'section';
+
+    const count = counts.get(base) || 0;
+    counts.set(base, count + 1);
+    return count === 0 ? base : `${base}-${count}`;
+  };
+}
+
+/**
  * Parses markdown headers (## and ###) to generate table of contents items.
  */
 export function extractTableOfContents(markdown: string): TocItem[] {
   const lines = markdown.split('\n');
   const items: TocItem[] = [];
-  const idCounts = new Map<string, number>();
+  const nextSlug = createHeadingSlugger();
+  let inCodeFence = false;
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('## ') || trimmed.startsWith('### ')) {
-      const level = trimmed.startsWith('## ') ? 2 : 3;
-      const text = trimmed.replace(/^#{2,3}\s+/, '').replace(/[*_`]/g, '').trim();
-      let id = text
-        .toLowerCase()
-        .replace(/[^\w\s-]/g, '')
-        .replace(/\s+/g, '-');
+    if (trimmed.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence) continue;
 
-      if (id && text) {
-        const count = idCounts.get(id) || 0;
-        idCounts.set(id, count + 1);
-        if (count > 0) {
-          id = `${id}-${count}`;
-        }
-        items.push({ id, text, level });
-      }
+    const match = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (!match) continue;
+    const level = match[1].length;
+    const text = stripHeadingMarkdown(match[2]);
+    // Always advance slugger for h1-h3 so duplicate counts match DocViewer verbatim
+    const id = nextSlug(match[2]);
+
+    if ((level === 2 || level === 3) && text) {
+      items.push({ id, text, level });
     }
   }
 
@@ -62,25 +90,34 @@ export const DOC_ARTICLES: DocArticle[] = [
     slug: 'getting-started',
     title: 'Getting Started with Archon',
     category: 'Getting Started',
-    description: 'Zero-overhead architectural governance, installation options, quick initialization, and fundamental concepts.',
+    description: 'Local-first architectural governance, quick initialization, and fundamental concepts.',
     readTime: '3 min read',
     markdown: gettingStartedMd,
-    tags: ['install', 'cargo', 'brew', 'npm', 'quickstart', 'init', 'check', 'setup'],
+    tags: ['install', 'cargo', 'quickstart', 'init', 'check', 'setup', 'xxh3', 'cache'],
+  },
+  {
+    slug: 'installation',
+    title: 'Installation Guide',
+    category: 'Getting Started',
+    description: 'Install scripts, building from source, 7-target binary matrix, and SHA256 verification.',
+    readTime: '4 min read',
+    markdown: installationMd,
+    tags: ['install', 'cargo', 'source', 'binaries', 'sha256', 'targets', 'linux', 'macos', 'windows'],
   },
   {
     slug: 'configuration',
     title: 'Configuration Guide',
     category: 'Core Concepts',
-    description: 'archon.config.json schema reference, layer globs, boundary rules, facade enforcement, and ignore pragmas.',
+    description: 'archon.config.json schema reference, layer patterns, boundary rules, facades, cycles, and ignore pragmas.',
     readTime: '6 min read',
     markdown: configurationMd,
-    tags: ['config', 'schema', 'rules', 'deny', 'allow', 'layers', 'globs', 'facade', 'pragmas', 'ignore'],
+    tags: ['config', 'schema', 'rules', 'deny', 'allow', 'layers', 'patterns', 'facade', 'cycles', 'pragmas', 'ignore'],
   },
   {
     slug: 'architectural-presets',
     title: 'Architectural Presets & Patterns',
     category: 'Core Concepts',
-    description: 'Production-ready configurations for Clean Architecture, Hexagonal (Ports & Adapters), DDD Bounded Contexts, and FSD.',
+    description: 'Ready-to-copy configurations for Clean Architecture, Hexagonal, DDD Bounded Contexts, and FSD.',
     readTime: '5 min read',
     markdown: architecturalPresetsMd,
     tags: ['clean', 'hexagonal', 'ddd', 'fsd', 'presets', 'ports', 'adapters', 'domain', 'infrastructure'],
@@ -89,16 +126,16 @@ export const DOC_ARTICLES: DocArticle[] = [
     slug: 'cli-reference',
     title: 'CLI Command Reference & Flags',
     category: 'Tooling & CI',
-    description: 'Detailed documentation for check, baseline, impact, graph, init, and lsp commands, flags, and exit codes.',
+    description: 'Complete reference for check, baseline, impact, graph, init, cache clean, and lsp commands, flags, and exit codes.',
     readTime: '7 min read',
     markdown: cliReferenceMd,
-    tags: ['cli', 'check', 'baseline', 'impact', 'graph', 'init', 'lsp', 'flags', 'exit codes', 'sarif'],
+    tags: ['cli', 'check', 'scan', 'baseline', 'impact', 'graph', 'init', 'cache', 'lsp', 'flags', 'exit codes', 'sarif', 'github-pr'],
   },
   {
     slug: 'lsp-setup',
     title: 'Language Server Protocol (LSP) Setup',
     category: 'Tooling & CI',
-    description: 'Configuring VS Code, Cursor, Neovim, and IntelliJ for real-time diagnostics, hover telemetry, and quick-fixes.',
+    description: 'Configuring VS Code, Cursor, Neovim, JetBrains, and Helix for real-time diagnostics and quick-fixes.',
     readTime: '4 min read',
     markdown: lspSetupMd,
     tags: ['lsp', 'vscode', 'cursor', 'neovim', 'intellij', 'helix', 'diagnostics', 'hover', 'quick-fix'],
@@ -110,13 +147,13 @@ export const DOC_ARTICLES: DocArticle[] = [
     description: 'Automating boundary checks with GitHub Actions, SARIF upload, and gradual adoption via archon.todo.json.',
     readTime: '5 min read',
     markdown: ciBaselineMigrationMd,
-    tags: ['ci', 'github actions', 'baseline', 'sarif', 'brownfield', 'todo', 'migration', 'ratchet'],
+    tags: ['ci', 'github actions', 'baseline', 'record', 'prune', 'sarif', 'brownfield', 'todo', 'migration'],
   },
   {
     slug: 'privacy',
     title: 'Privacy & Security Policy',
     category: 'Compliance & Security',
-    description: 'Zero data exfiltration, local-first AST parsing, absence of tracking cookies or telemetries, and edge hosting security.',
+    description: 'Zero data exfiltration, local-first AST parsing, client-side playground simulation, and CSP security posture.',
     readTime: '4 min read',
     markdown: privacyMd,
     tags: ['privacy', 'security', 'zero telemetry', 'exfiltration', 'gdpr', 'ccpa', 'air-gapped', 'audit', 'csp'],

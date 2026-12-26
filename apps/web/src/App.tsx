@@ -1,60 +1,271 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Shield, Terminal } from 'lucide-react';
 import { Navbar, NavView } from './components/Navbar';
 import { Landing } from './pages/Landing';
 import { Playground } from './pages/Playground';
 import { Docs } from './pages/Docs';
+import { getDocArticle } from './docs';
+
+interface RouteState {
+  view: NavView;
+  docsSlug: string;
+  presetId: string;
+  scrollToBenchmarks?: boolean;
+}
+
+function parseLocation(): RouteState {
+  const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(window.location.search);
+  const presetParam = params.get('preset') || 'cleanArchitecture';
+
+  if (pathname === '/playground') {
+    return { view: 'playground', docsSlug: 'getting-started', presetId: presetParam };
+  }
+  if (pathname === '/docs') {
+    return { view: 'docs', docsSlug: 'getting-started', presetId: 'cleanArchitecture' };
+  }
+  if (pathname.startsWith('/docs/')) {
+    const slug = pathname.slice('/docs/'.length);
+    const valid = getDocArticle(slug)?.slug || 'getting-started';
+    return { view: 'docs', docsSlug: valid, presetId: 'cleanArchitecture' };
+  }
+  if (pathname === '/benchmarks') {
+    return {
+      view: 'landing',
+      docsSlug: 'getting-started',
+      presetId: 'cleanArchitecture',
+      scrollToBenchmarks: true,
+    };
+  }
+  return { view: 'landing', docsSlug: 'getting-started', presetId: 'cleanArchitecture' };
+}
+
+interface PaletteCommand {
+  id: string;
+  label: string;
+  tag: string;
+  tagColor: string;
+  keywords: string;
+  action: () => void;
+}
 
 export const App: React.FC = () => {
-  const [activeView, setActiveView] = useState<NavView>('landing');
-  const [docsSlug, setDocsSlug] = useState<string>('getting-started');
+  const initialRoute = parseLocation();
+  const [activeView, setActiveView] = useState<NavView>(initialRoute.view);
+  const [docsSlug, setDocsSlug] = useState<string>(initialRoute.docsSlug);
+  const [playgroundPresetId, setPlaygroundPresetId] = useState<string>(initialRoute.presetId);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [docsSearchOpen, setDocsSearchOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteSelectedIdx, setPaletteSelectedIdx] = useState(0);
 
-  // Global keyboard shortcut listener for ⌘K / Ctrl+K
+  const paletteInputRef = useRef<HTMLInputElement>(null);
+  const paletteDialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const navigate = useCallback(
+    (view: NavView, opts?: { slug?: string; presetId?: string; replace?: boolean }) => {
+      const nextSlug = opts?.slug || 'getting-started';
+      const nextPreset = opts?.presetId || 'cleanArchitecture';
+
+      setActiveView(view);
+      if (view === 'docs') {
+        setDocsSlug(nextSlug);
+      }
+      if (view === 'playground') {
+        setPlaygroundPresetId(nextPreset);
+      }
+
+      let nextPath = '/';
+      if (view === 'playground') {
+        nextPath =
+          opts?.presetId && opts.presetId !== 'cleanArchitecture'
+            ? `/playground?preset=${encodeURIComponent(opts.presetId)}`
+            : '/playground';
+      } else if (view === 'docs') {
+        nextPath = `/docs/${encodeURIComponent(nextSlug)}`;
+      }
+
+      try {
+        if (opts?.replace) {
+          window.history.replaceState(null, '', nextPath);
+        } else {
+          window.history.pushState(null, '', nextPath);
+        }
+      } catch {
+        // Safe fallback in restricted environments
+      }
+    },
+    []
+  );
+
+  // Sync browser back/forward navigation
+  useEffect(() => {
+    const handlePopState = () => {
+      const route = parseLocation();
+      setActiveView(route.view);
+      setDocsSlug(route.docsSlug);
+      setPlaygroundPresetId(route.presetId);
+      if (route.scrollToBenchmarks) {
+        setTimeout(() => {
+          document.getElementById('benchmarks')?.scrollIntoView({ behavior: 'smooth' });
+        }, 50);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+
+    if (initialRoute.scrollToBenchmarks) {
+      setTimeout(() => {
+        document.getElementById('benchmarks')?.scrollIntoView({ behavior: 'smooth' });
+      }, 50);
+    }
+
+    return () => window.removeEventListener('popstate', handlePopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Unified global ⌘K / Ctrl+K handler (single modal at a time!)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCommandPaletteOpen((prev) => !prev);
+        if (activeView === 'docs') {
+          setCommandPaletteOpen(false);
+          setDocsSearchOpen((prev) => !prev);
+        } else {
+          setDocsSearchOpen(false);
+          setCommandPaletteOpen((prev) => !prev);
+        }
+        return;
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && commandPaletteOpen) {
+        e.preventDefault();
         setCommandPaletteOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [activeView, commandPaletteOpen]);
+
+  // Focus management & Tab trap for Command Palette
+  useEffect(() => {
+    if (commandPaletteOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      setPaletteQuery('');
+      setPaletteSelectedIdx(0);
+      const t = setTimeout(() => paletteInputRef.current?.focus(), 20);
+      return () => clearTimeout(t);
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [commandPaletteOpen]);
+
+  useEffect(() => {
+    if (!commandPaletteOpen) return;
+    const handleTrap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !paletteDialogRef.current) return;
+      const focusable = paletteDialogRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', handleTrap);
+    return () => window.removeEventListener('keydown', handleTrap);
+  }, [commandPaletteOpen]);
+
+  const commands: PaletteCommand[] = [
+    {
+      id: 'landing',
+      label: 'Jump to Architecture Overview',
+      tag: 'View',
+      tagColor: 'text-[#64748B]',
+      keywords: 'landing overview home',
+      action: () => navigate('landing'),
+    },
+    {
+      id: 'playground',
+      label: 'Open Interactive Playground (Client-Side Simulation)',
+      tag: 'Sim',
+      tagColor: 'text-[#00E599]',
+      keywords: 'playground sandbox simulation try',
+      action: () => navigate('playground'),
+    },
+    {
+      id: 'docs',
+      label: 'Browse Rule Presets & Schemas',
+      tag: 'Docs',
+      tagColor: 'text-[#38BDF8]',
+      keywords: 'docs documentation schema rules presets cli',
+      action: () => navigate('docs', { slug: 'getting-started' }),
+    },
+    {
+      id: 'installation',
+      label: 'Installation Guide & Target Matrix',
+      tag: 'Install',
+      tagColor: 'text-[#FF6B35]',
+      keywords: 'install binary sha256 cargo build source',
+      action: () => navigate('docs', { slug: 'installation' }),
+    },
+    {
+      id: 'privacy',
+      label: 'Zero-Telemetry & Privacy Policy',
+      tag: 'Security',
+      tagColor: 'text-[#00E599]',
+      keywords: 'privacy security telemetry csp air-gapped',
+      action: () => navigate('docs', { slug: 'privacy' }),
+    },
+  ];
+
+  const filteredCommands = commands.filter((cmd) => {
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return true;
+    return cmd.label.toLowerCase().includes(q) || cmd.keywords.includes(q);
+  });
+
+  useEffect(() => {
+    setPaletteSelectedIdx(0);
+  }, [paletteQuery]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#08090C] text-[#F1F5F9]">
       <Navbar
         activeView={activeView}
-        onSelectView={setActiveView}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onSelectView={(view) => navigate(view)}
+        onOpenCommandPalette={() => {
+          setDocsSearchOpen(false);
+          setCommandPaletteOpen(true);
+        }}
       />
 
       <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
-        {/* VIEW 1: LANDING OVERVIEW */}
         {activeView === 'landing' && (
           <Landing
-            onLaunchPlayground={() => setActiveView('playground')}
-            onOpenDocs={() => {
-              setDocsSlug('getting-started');
-              setActiveView('docs');
-            }}
+            onLaunchPlayground={() => navigate('playground')}
+            onOpenDocs={(slug) => navigate('docs', { slug: slug || 'getting-started' })}
           />
         )}
 
-        {/* VIEW 2: WASM PLAYGROUND */}
         {activeView === 'playground' && (
-          <Playground />
+          <Playground initialPresetId={playgroundPresetId} />
         )}
 
-        {/* VIEW 3: ARCHITECTURE DOCS */}
         {activeView === 'docs' && (
           <Docs
             initialSlug={docsSlug}
-            onNavigatePlayground={() => setActiveView('playground')}
+            isSearchOpen={docsSearchOpen}
+            onSearchOpenChange={setDocsSearchOpen}
+            onSlugChange={(slug) => navigate('docs', { slug })}
+            onNavigatePlayground={(presetId) => navigate('playground', { presetId })}
           />
         )}
       </main>
@@ -64,33 +275,37 @@ export const App: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
+          aria-label="Command Palette"
           className="fixed inset-0 z-50 bg-[#08090C]/80 backdrop-blur-sm flex items-start justify-center pt-20 px-4"
           onClick={() => setCommandPaletteOpen(false)}
         >
           <div
+            ref={paletteDialogRef}
             className="w-full max-w-lg bg-[#0E1015] border border-[#2D3445] rounded-[8px] shadow-tactile overflow-hidden font-mono text-xs"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center px-3 py-2.5 border-b border-[#1E222D] bg-[#060709]">
-              <Terminal className="w-4 h-4 text-[#FF6B35] mr-2" />
+              <Terminal className="w-4 h-4 text-[#FF6B35] mr-2 shrink-0" />
               <input
+                ref={paletteInputRef}
                 type="text"
-                autoFocus
+                value={paletteQuery}
+                onChange={(e) => setPaletteQuery(e.target.value)}
+                aria-label="Command palette search"
                 placeholder="Type a command or jump to view (landing, playground, docs, privacy)..."
                 className="w-full bg-transparent text-[#F1F5F9] placeholder-[#64748B] focus:outline-none text-xs"
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const target = (e.target as HTMLInputElement).value.toLowerCase();
-                    if (target.includes('play')) setActiveView('playground');
-                    else if (target.includes('priv') || target.includes('sec')) {
-                      setDocsSlug('privacy');
-                      setActiveView('docs');
-                    } else if (target.includes('doc')) {
-                      setDocsSlug('getting-started');
-                      setActiveView('docs');
-                    } else if (target.includes('land') || target.includes('over')) {
-                      setActiveView('landing');
-                    }
+                  if (e.key === 'ArrowDown' && filteredCommands.length > 0) {
+                    e.preventDefault();
+                    setPaletteSelectedIdx((prev) => (prev + 1) % filteredCommands.length);
+                  } else if (e.key === 'ArrowUp' && filteredCommands.length > 0) {
+                    e.preventDefault();
+                    setPaletteSelectedIdx(
+                      (prev) => (prev - 1 + filteredCommands.length) % filteredCommands.length
+                    );
+                  } else if (e.key === 'Enter' && filteredCommands.length > 0) {
+                    e.preventDefault();
+                    filteredCommands[paletteSelectedIdx]?.action();
                     setCommandPaletteOpen(false);
                   }
                 }}
@@ -100,48 +315,31 @@ export const App: React.FC = () => {
               </kbd>
             </div>
             <div className="p-2 space-y-1">
-              <button
-                onClick={() => {
-                  setActiveView('landing');
-                  setCommandPaletteOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[4px] hover:bg-[#151821] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer text-left"
-              >
-                <span>Jump to Architecture Overview</span>
-                <span className="text-[#64748B]">View</span>
-              </button>
-              <button
-                onClick={() => {
-                  setActiveView('playground');
-                  setCommandPaletteOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[4px] hover:bg-[#151821] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer text-left"
-              >
-                <span>Open In-Browser WASM Playground</span>
-                <span className="text-[#00E599]">WASM</span>
-              </button>
-              <button
-                onClick={() => {
-                  setDocsSlug('getting-started');
-                  setActiveView('docs');
-                  setCommandPaletteOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[4px] hover:bg-[#151821] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer text-left"
-              >
-                <span>Browse Rule Presets & Schemas</span>
-                <span className="text-[#38BDF8]">Docs</span>
-              </button>
-              <button
-                onClick={() => {
-                  setDocsSlug('privacy');
-                  setActiveView('docs');
-                  setCommandPaletteOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-[4px] hover:bg-[#151821] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer text-left"
-              >
-                <span>Zero-Telemetry & Privacy Policy</span>
-                <span className="text-[#00E599]">Security</span>
-              </button>
+              {filteredCommands.length === 0 ? (
+                <div className="px-3 py-4 text-center text-[#64748B]">
+                  No commands match &ldquo;{paletteQuery}&rdquo;
+                </div>
+              ) : (
+                filteredCommands.map((cmd, idx) => (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onClick={() => {
+                      cmd.action();
+                      setCommandPaletteOpen(false);
+                    }}
+                    onMouseEnter={() => setPaletteSelectedIdx(idx)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-[4px] cursor-pointer text-left transition-colors ${
+                      idx === paletteSelectedIdx
+                        ? 'bg-[#151821] text-[#F1F5F9] border border-[#FF6B35]/40'
+                        : 'text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151821] border border-transparent'
+                    }`}
+                  >
+                    <span>{cmd.label}</span>
+                    <span className={cmd.tagColor}>{cmd.tag}</span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -154,32 +352,28 @@ export const App: React.FC = () => {
             <Shield className="w-4 h-4 text-[#FF6B35]" />
             <span>ARCHON AST SENTINEL • MIT OR Apache-2.0 Dual License</span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <button
-              onClick={() => {
-                setDocsSlug('getting-started');
-                setActiveView('docs');
-              }}
+              type="button"
+              onClick={() => navigate('docs', { slug: 'getting-started' })}
               className="text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer"
             >
               Documentation
             </button>
             <span>•</span>
             <button
-              onClick={() => {
-                setDocsSlug('privacy');
-                setActiveView('docs');
-              }}
+              type="button"
+              onClick={() => navigate('docs', { slug: 'privacy' })}
               className="text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer"
             >
-              Privacy & Security
+              Privacy &amp; Security
             </button>
             <span>•</span>
             <span className="tabular-nums">Copyright &copy; 2026 WantedChip</span>
             <span>•</span>
             <span className="text-[#00E599] flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-[#00E599]" />
-              WASM Engine Ready
+              Client-Side Simulation Ready
             </span>
           </div>
         </div>

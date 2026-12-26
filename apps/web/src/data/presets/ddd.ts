@@ -10,6 +10,7 @@ export const dddPreset: Preset = {
     'archon.config.json': JSON.stringify(
       {
         $schema: 'https://archon.dev/schema.v1.json',
+        version: '1',
         layers: [
           { name: 'shared', patterns: ['**/shared/**', 'shared/**'] },
           { name: 'billing', patterns: ['**/billing/**', 'billing/**'] },
@@ -32,8 +33,10 @@ export const dddPreset: Preset = {
           },
         ],
         cycles: {
-          mode: 'error',
+          enabled: true,
+          severity: 'error',
           max_depth: 10,
+          ignore_type_only: false,
         },
       },
       null,

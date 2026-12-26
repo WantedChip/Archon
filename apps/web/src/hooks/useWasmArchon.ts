@@ -218,7 +218,7 @@ export function useWasmArchon(initialPresetId = 'cleanArchitecture'): UseWasmArc
     runEvaluation(virtualFiles, selectedNode);
   }, [runEvaluation, virtualFiles, selectedNode]);
 
-  // Apply 1-click facade auto-fix
+  // Comment out offending import line (demo action; real decoupling requires a port/facade interface)
   const applyFacadeFix = useCallback(
     (diagnostic: DiagnosticItem) => {
       if (!diagnostic.file || !virtualFiles[diagnostic.file]) return;
@@ -229,13 +229,11 @@ export function useWasmArchon(initialPresetId = 'cleanArchitecture'): UseWasmArc
         const lineIdx = diagnostic.line - 1;
         if (lineIdx >= 0 && lineIdx < lines.length) {
           const oldLine = lines[lineIdx];
-          // Replace direct import with port/interface or decoupled facade
-          lines[lineIdx] = `// [Archon 1-Click Decoupled]: Replaced forbidden import with port interface\n// ${oldLine}`;
+          lines[lineIdx] = `// [Demo] Commented out forbidden import (introduce a port/facade interface in production)\n// ${oldLine}`;
           const updated = lines.join('\n');
           setFileContent(diagnostic.file, updated);
         }
       } else if (diagnostic.type === 'cycle') {
-        // Break cycle at suggested step
         const cycle = diagnostic.rawCycle;
         if (cycle?.break_point) {
           const bp = cycle.break_point;
@@ -245,7 +243,7 @@ export function useWasmArchon(initialPresetId = 'cleanArchitecture'): UseWasmArc
             const targetStep = cycle.steps.find((s) => s.from === bp.from && s.to === bp.to);
             const lineIdx = targetStep ? targetStep.line - 1 : 0;
             if (lineIdx >= 0 && lineIdx < fLines.length) {
-              fLines[lineIdx] = `// [Archon Cycle Break]: Decoupled cyclic dependency to ${bp.to}\n// ${fLines[lineIdx]}`;
+              fLines[lineIdx] = `// [Demo] Commented out cyclic import to ${bp.to}\n// ${fLines[lineIdx]}`;
               setFileContent(targetFile, fLines.join('\n'));
             }
           }
@@ -255,7 +253,7 @@ export function useWasmArchon(initialPresetId = 'cleanArchitecture'): UseWasmArc
     [virtualFiles, setFileContent]
   );
 
-  // Apply ignore pragma
+  // Insert standard `archon-ignore-next-line` pragma above the offending line
   const applyIgnorePragma = useCallback(
     (diagnostic: DiagnosticItem) => {
       if (!diagnostic.file || !virtualFiles[diagnostic.file]) return;
@@ -264,7 +262,7 @@ export function useWasmArchon(initialPresetId = 'cleanArchitecture'): UseWasmArc
       const lineIdx = diagnostic.line - 1;
 
       if (lineIdx >= 0 && lineIdx < lines.length) {
-        const pragma = `// archon-ignore-line [${diagnostic.ruleName}]: intentional architectural exception`;
+        const pragma = `// archon-ignore-next-line ${diagnostic.ruleName}: intentional architectural exception`;
         lines.splice(lineIdx, 0, pragma);
         const updated = lines.join('\n');
         setFileContent(diagnostic.file, updated);

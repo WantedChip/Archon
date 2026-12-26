@@ -1,194 +1,192 @@
 # CLI Command Reference & Flags
 
-The `archon` CLI provides high-performance architectural analysis, graph visualization, blast radius inspection, and baseline debt recording.
+Complete command-line reference matching `crates/archon-cli/src/cli.rs`.
 
----
-
-## Global Options
-
-The following flags can be passed to any `archon` subcommand:
-
-| Flag | Short | Description |
-| :--- | :--- | :--- |
-| `--config <PATH>` | `-c` | Path to custom configuration file (default: `./archon.config.json`). |
-| `--quiet` | `-q` | Suppress non-error terminal logs. |
-| `--verbose` | `-v` | Enable detailed AST extraction and Rayon parallel thread telemetry. |
-| `--no-cache` | | Bypass `.archon/cache.bin` and force a full rescan. |
-| `--help` | `-h` | Display help and usage details for command or subcommand. |
-| `--version` | `-V` | Print Archon binary version. |
-
----
-
-## Command: `archon check`
-
-Performs static AST evaluation across your repository, verifying all layer boundary rules and cycle constraints.
+Top-level usage:
 
 ```bash
-archon check [OPTIONS]
+archon [COMMAND]
+archon --help     # -h
+archon --version  # -V
 ```
 
-### Options
+---
 
-| Flag | Description |
-| :--- | :--- |
-| `--strict` | Fail with non-zero exit code on architectural warnings or unassigned files. |
-| `--format <FORMAT>` | Output format: `console` (default), `json`, or `sarif`. |
-| `--sarif <PATH>` | Automatically write a SARIF 2.1.0 report to the designated file path. |
-| `--staged` | Fast pre-commit mode: evaluates only git staged or changed files and their immediate downstream dependents. |
-| `--threads <NUM>` | Number of Rayon worker threads (default: system logical cores). |
-| `--bail` | Terminate analysis immediately upon encountering the first violation. |
+## Command: `archon check` (alias: `scan`)
 
-### Example
+Runs architectural rule validation, public API verification, and circular dependency checks.
+
 ```bash
-archon check --strict --sarif reports/archon.sarif --threads 8
+archon check [PATH] [OPTIONS]
+```
+
+### Arguments & Options
+
+| Flag / Arg | Short | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `[PATH]` | | `.` | Target path or directory to inspect. |
+| `--format <FORMAT>` | `-f` | `text` | Output format: `text`, `json`, `sarif`, or `github-pr` (aliases: `pr`, `github_pr`). |
+| `--config <PATH>` | `-c` | auto-discover | Explicit path to Archon configuration file. |
+| `--baseline <PATH>` | `-b` | `archon.todo.json` | Path to baseline snapshot file. |
+| `--strict` | | `false` | Treat warnings as errors, failing on any warning. |
+| `--github-annotations` | | `false` | Emit GitHub workflow command annotations (`::error`, `::warning`). |
+| `--staged` | | `false` | Scan only git staged files (conflicts with `--diff`). |
+| `--diff <REF>` | | none | Scan files changed since git ref (conflicts with `--staged`). |
+| `--no-cache` | | `false` | Bypass the content-hashed incremental cache (`.archon/cache/archon_cache.bin`). |
+
+### Examples
+```bash
+archon check --strict --format text
+archon check --format sarif > results.sarif
+archon check --format github-pr > archon-comment.md
+archon check --diff origin/main --github-annotations
 ```
 
 ---
 
 ## Command: `archon baseline`
 
-Manages legacy technical debt snapshots (`archon.todo.json`), enabling gradual adoption in existing brownfield codebases without blocking CI.
+Manages architectural violation baseline snapshots (`archon.todo.json`).
+
+### `archon baseline record`
+
+Snapshots existing violations into a baseline file.
 
 ```bash
-archon baseline [OPTIONS]
+archon baseline record [PATH] [OPTIONS]
 ```
 
-### Options
+| Flag / Arg | Short | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `[PATH]` | | `.` | Root directory to inspect. |
+| `--output <PATH>` | `-o` | `archon.todo.json` | Output path for the baseline snapshot file. |
+| `--config <PATH>` | `-c` | auto-discover | Explicit path to Archon configuration file. |
 
-| Flag | Description |
-| :--- | :--- |
-| `--record` | Capture all existing violations and write them into the baseline snapshot file. |
-| `--update` | Prune resolved violations from the baseline, ratcheting down technical debt. |
-| `--file <PATH>` | Custom path to the baseline file (default: `archon.todo.json`). |
-| `--threshold <NUM>` | Fail if the current count of violations exceeds this threshold. |
+### `archon baseline prune`
 
-### Example
+Prunes resolved or stale violations from an existing baseline snapshot.
+
 ```bash
-# Day 1: Snapshot existing violations
-archon baseline --record
+archon baseline prune [PATH] [OPTIONS]
+```
 
-# Day 15: Prune fixed violations to ratcheting baseline
-archon baseline --update
+| Flag / Arg | Short | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `[PATH]` | | `.` | Root directory to inspect. |
+| `--path <PATH>` | | `archon.todo.json` | Path to baseline snapshot file to prune (alias: `--baseline-path`). |
+| `--config <PATH>` | `-c` | auto-discover | Explicit path to Archon configuration file. |
+
+### Examples
+```bash
+archon baseline record --output archon.todo.json
+archon baseline prune --path archon.todo.json
 ```
 
 ---
 
 ## Command: `archon impact`
 
-Performs transitive symbol reachability and blast radius analysis to reveal downstream modules affected by changes in a target file.
+Computes downstream blast-radius reachability for mutating a symbol or file.
 
 ```bash
-archon impact --target <PATH> [OPTIONS]
+archon impact <SYMBOL> [PATH] [OPTIONS]
 ```
 
-### Options
+### Arguments & Options
 
-| Flag | Description |
-| :--- | :--- |
-| `--target <PATH>` | Source file or directory to compute blast radius for. **(Required)** |
-| `--depth <NUM>` | Maximum traversal hops to explore (default: unlimited). |
-| `--format <FORMAT>` | Output format: `console` or `json`. |
-| `--all` | Output blast radius for every modified module in the current git diff. |
+| Flag / Arg | Short | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `<SYMBOL>` | | *(required)* | Target symbol name, fully qualified identifier, or file path. |
+| `[PATH]` | | `.` | Target root directory to inspect. |
+| `--depth <NUM>` | `-d` | unlimited | Maximum directed traversal hop depth cutoff. |
+| `--format <FORMAT>` | `-f` | `text` | Output format: `text` or `json`. |
+| `--config <PATH>` | `-c` | auto-discover | Explicit path to Archon configuration file. |
 
 ### Example
 ```bash
-archon impact --target src/domain/user.ts --depth 3
-```
-
-Output:
-```
-BLAST RADIUS REPORT: src/domain/user.ts
-Downstream Reachability: 14 modules affected across 3 layers
-
-Direct Dependents (Hop 1):
-  - src/application/userService.ts [application]
-  - src/application/authService.ts [application]
-
-Transitive Dependents (Hop 2):
-  - src/presentation/userController.ts [presentation]
-  - src/presentation/authController.ts [presentation]
+archon impact UserRepository . --depth 3 --format text
 ```
 
 ---
 
 ## Command: `archon graph`
 
-Generates architectural dependency graphs in multiple machine-readable and visual formats.
+Generates an architecture diagram or exports the dependency graph.
 
 ```bash
-archon graph [OPTIONS]
+archon graph [PATH] [OPTIONS]
 ```
 
-### Options
+### Arguments & Options
 
-| Flag | Description |
-| :--- | :--- |
-| `--format <FORMAT>` | Output format: `json` (node-link), `dot` (Graphviz), or `mermaid`. |
-| `--output <PATH>` | Output file destination (default: stdout). |
-| `--cycles-only` | Filter output to show only nodes and edges participating in circular dependency loops. |
+| Flag / Arg | Short | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `[PATH]` | | `.` | Root directory of the repository to inspect. |
+| `--format <FORMAT>` | `-f` | `mermaid` | Export format: `mermaid`, `dot`, or `json`. |
+| `--output <PATH>` | `-o` | stdout | Output file path. |
+| `--layer <LAYER>` | `-l` | none | Filter nodes by architectural layer name. |
+| `--depth <NUM>` | `-d` | unlimited | Traversal neighborhood depth around `--focus` node. |
+| `--focus <NODE>` | | none | Focus node identifier or file path for neighborhood extraction. |
+| `--mode <MODE>` | `-m` | `entity` | Granularity aggregation mode: `entity`, `file`, or `layer`. |
+| `--config <PATH>` | `-c` | auto-discover | Explicit path to Archon configuration file. |
 
-### Example
+### Examples
 ```bash
-archon graph --format mermaid --output docs/architecture.mmd
+archon graph --format mermaid --mode layer --output docs/architecture.mmd
+archon graph --format dot --focus src/domain/user.ts --depth 2
 ```
 
 ---
 
 ## Command: `archon init`
 
-Scaffolds a new `archon.config.json` configuration file with preconfigured layer rules.
+Scaffolds a default `archon.config.json` by auto-detecting project structure.
 
 ```bash
-archon init [OPTIONS]
+archon init [PATH] [OPTIONS]
 ```
 
-### Options
+| Flag / Arg | Short | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `[PATH]` | | `.` | Target project directory to initialize. |
+| `--force` | `-f` | `false` | Force overwrite if `archon.config.json` already exists. |
 
-| Flag | Description |
-| :--- | :--- |
-| `--preset <PRESET>` | Preset template to initialize: `clean`, `hexagonal`, `ddd`, or `fsd` (default: `clean`). |
-| `--force` | Overwrite existing `archon.config.json` if already present. |
+---
 
-### Example
+## Command: `archon cache clean`
+
+Clears binary cache files in `.archon/cache` (including `archon_cache.bin`).
+
 ```bash
-archon init --preset hexagonal
+archon cache clean [PATH]
 ```
+
+| Flag / Arg | Default | Description |
+| :--- | :--- | :--- |
+| `[PATH]` | `.` | Root directory containing `.archon/cache`. |
 
 ---
 
 ## Command: `archon lsp`
 
-Spawns the Archon Language Server Protocol (LSP) daemon communicating over stdio.
+Spawns the Language Server Protocol daemon communicating over stdio. Takes no flags.
 
 ```bash
-archon lsp [OPTIONS]
+archon lsp
 ```
-
-### Options
-
-| Flag | Description |
-| :--- | :--- |
-| `--stdio` | Listen and respond to LSP JSON-RPC messages via standard input/output (default). |
-| `--log-level <LEVEL>` | Daemon log verbosity: `error`, `warn`, `info`, or `debug`. |
 
 ---
 
 ## Exit Codes Matrix
 
-Archon uses distinct exit codes to simplify CI/CD scripting:
-
-| Exit Code | Meaning | Remediation |
+| Exit Code | Constant | Meaning |
 | :---: | :--- | :--- |
-| `0` | **Success** | All layer boundaries valid, zero cycles detected. |
-| `1` | **Boundary Violation** | An unauthorized import was detected across layer boundaries. |
-| `2` | **Cycle Detected** | Circular dependency cycle identified. |
-| `3` | **Configuration Error** | `archon.config.json` is missing, malformed, or unparseable. |
-| `4` | **Baseline Regression** | A new architectural violation was introduced beyond the baseline snapshot. |
+| `0` | `EXIT_SUCCESS` | Clean execution with zero blocking violations. |
+| `1` | `EXIT_VIOLATIONS` | Architectural boundary, public API, suppression, or circular dependency violations detected. |
+| `2` | `EXIT_ERROR` | Configuration error, invalid CLI flags, or file I/O error. |
 
 ---
 
 ## Environment Variables
 
-- `ARCHON_CACHE_DIR`: Directory where incremental AST caches are stored (default: `.archon`).
-- `ARCHON_STRICT`: When set to `1` or `true`, enforces `--strict` globally.
 - `NO_COLOR`: Disables ANSI color escapes in terminal output.

@@ -1,21 +1,21 @@
 # CI/CD Automation & Baseline Migration
 
-Enforce architectural boundaries continuously in automated pull request pipelines and adopt Archon incrementally in large brownfield codebases without stalling feature delivery.
+Enforce architectural boundaries in pull request pipelines and adopt Archon incrementally in existing repositories using `archon.todo.json` baseline snapshots.
 
 ---
 
 ## GitHub Actions Workflow
 
-Create `.github/workflows/archon.yml` in your repository:
+Example `.github/workflows/archon.yml` invoking the CLI flags directly:
 
 ```yaml
 name: Archon Architecture Guard
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ permissions:
   security-events: write
 
 jobs:
-  archon-sentinel:
+  archon-check:
     name: Architectural Verification
     runs-on: ubuntu-latest
     steps:
@@ -32,17 +32,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Archon Sentinel
-        uses: WantedChip/archon-action@v1
-        with:
-          version: '0.8.4'
+      - name: Build Archon CLI
+        run: cargo build --release --locked --bin archon
 
-      - name: Run Architecture Audit & Generate SARIF
-        run: |
-          archon check \
-            --strict \
-            --sarif results.sarif \
-            --format console
+      - name: Generate SARIF Report
+        run: ./target/release/archon check --strict --format sarif > results.sarif
 
       - name: Upload SARIF to GitHub Code Scanning
         uses: github/codeql-action/upload-sarif@v3
@@ -52,74 +46,83 @@ jobs:
           category: archon-sentinel
 ```
 
----
-
-## SARIF 2.1.0 Integration
-
-Archon natively generates OASIS SARIF (Static Analysis Results Interchange Format) version 2.1.0 reports. When uploaded to GitHub:
-
-1. **Security & Code Scanning Tab:** Architectural boundary violations and cycles appear alongside security findings.
-2. **In-Line Pull Request Annotations:** Violations are highlighted directly in the PR "Files changed" diff on the exact offending line.
-3. **Audit History:** Suppressed rules (using inline ignore pragmas) are preserved as audits, providing accountability during architectural reviews.
+> [!NOTE]
+> When redirecting `--format sarif`, `--format json`, or `--format github-pr` output into a file, invoke `--github-annotations` in a separate step (without stdout redirection) so workflow annotations reach GitHub Actions cleanly and do not mix into structured files.
 
 ---
 
-## Fast PR Checks with Staged Scanning
+## SARIF 2.1.0 & PR Comments
 
-For large enterprise monorepos with hundreds of thousands of lines of code, running full audits on small PRs can be optimized further with git diff scope:
+- **SARIF 2.1.0 (`--format sarif`):** Generates OASIS SARIF v2.1.0 JSON for GitHub Code Scanning.
+- **GitHub PR Comment (`--format github-pr`):** Generates a structured Markdown summary (aliases: `pr`, `github_pr`).
+- **Scoped Scans (`--staged` / `--diff <REF>`):** Limits reported checks to git staged files or files changed since a git ref.
 
 ```bash
-# Verify only files modified in this pull request branch
+# Check only staged files
 archon check --staged --strict
-```
 
-Archon inspects the git working tree or diff index, parses only the modified source files, and verifies that none of their imports or immediate downstream dependents violate layer rules.
+# Check files changed since origin/main
+archon check --diff origin/main --format github-pr
+```
 
 ---
 
-## Brownfield Adoption Playbook (Zero-Tolerance Migration)
+## Brownfield Adoption Playbook (Baseline Snapshots)
 
-Adopting an architectural linter in an existing codebase with hundreds of existing boundary violations can be daunting. Archon solves this via the **Baseline Debt Snapshot** system:
-
-### Phase 1: Snapshot Existing Violations (Day 1)
-Run `baseline --record` to capture all current boundary violations without breaking existing code:
+### Phase 1: Record Existing Violations
 
 ```bash
-archon baseline --record
+archon baseline record --output archon.todo.json
 ```
 
-This generates `archon.todo.json` in your repository root:
+This creates a structured snapshot matching `BaselineStore` (`{ version, metadata, violations }`):
+
 ```json
-[
-  {
-    "rule": "domain-denies-infrastructure",
-    "source_file": "src/domain/legacyModel.ts",
-    "target_file": "src/infrastructure/legacyDb.ts",
-    "line": 12,
-    "recorded_at": "2026-10-17T16:00:00Z"
+{
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-26T08:00:00Z",
+    "total_violations": 1,
+    "tool_version": "1.0.0"
+  },
+  "violations": [
+    {
+      "rule": "domain-isolation",
+      "source_file": "src/domain/legacyModel.ts",
+      "target_file": "src/infrastructure/legacyDb.ts",
+      "line": 12,
+      "column": 1,
+      "fingerprint": "0123456789abcdef",
+      "message": "Domain layer must not depend on infrastructure"
+    }
+  ]
+}
+```
+
+Each violation uses a line-shift tolerant 64-bit FNV-1a hex `fingerprint` computed from rule, source file, target file, and symbol. Commit `archon.todo.json` alongside `archon.config.json`.
+
+### Phase 2: Enforce in CI
+
+Enable baseline tracking in `archon.config.json`:
+
+```json
+{
+  "baseline": {
+    "enabled": true,
+    "path": "archon.todo.json",
+    "fail_on_untracked": true
   }
-]
+}
 ```
 
-Commit `archon.todo.json` into git alongside `archon.config.json`.
+Or pass `--baseline archon.todo.json` to `archon check`. Pre-existing baselined violations pass while newly introduced untracked violations exit with code `1`.
 
-### Phase 2: Lock Down CI (Day 2)
-In CI, run `archon check` pointing to the baseline snapshot:
+### Phase 3: Prune Resolved Violations
+
+As teams clean up legacy violations, ratchet the baseline down:
 
 ```bash
-archon check --config archon.config.json
+archon baseline prune --path archon.todo.json
 ```
 
-Because all pre-existing violations are recorded in the baseline snapshot, **CI passes with 0 failures**.
-
-> [!IMPORTANT]
-> Any **new** architectural violation or cyclic import introduced in a pull request is not in the baseline snapshot and will immediately fail CI!
-
-### Phase 3: Ratchet Down Technical Debt (Ongoing)
-Whenever an engineer refactors or cleans up a legacy violation, run:
-
-```bash
-archon baseline --update
-```
-
-Archon automatically prunes the resolved entries from `archon.todo.json`. The debt count only ever decreases, guaranteeing that architectural quality steadily improves over time.
+Resolved entries are removed from `archon.todo.json`.

@@ -206,10 +206,14 @@ describe('Kinetic Obsidian UI Primitives', () => {
       );
 
       expect(screen.getByText('ARCHON')).toBeInTheDocument();
+      expect(screen.getByText('v1.0.0 SENTINEL')).toBeInTheDocument();
       expect(screen.getByText('AST SENTINEL ONLINE')).toBeInTheDocument();
       expect(screen.getByText('⌘K')).toBeInTheDocument();
 
-      const playgroundButton = screen.getByRole('button', { name: /wasm playground/i });
+      const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
+      expect(nav).toBeInTheDocument();
+
+      const playgroundButton = screen.getByRole('button', { name: /^playground$/i });
       fireEvent.click(playgroundButton);
       expect(handleSelectView).toHaveBeenCalledWith('playground');
     });
@@ -225,20 +229,30 @@ describe('Kinetic Obsidian UI Primitives', () => {
       expect(screen.getByText('ARCHON AST SENTINEL • MIT OR Apache-2.0 Dual License')).toBeInTheDocument();
     });
 
-    it('switches views to playground and documentation hub', () => {
+    it('switches views to playground and documentation hub and updates URL', () => {
       render(<App />);
 
-      // Switch to Playground using Navbar button
-      const playgroundNav = screen.getByRole('button', { name: 'WASM Playground' });
+      const playgroundNav = screen.getByRole('button', { name: 'Playground' });
       fireEvent.click(playgroundNav);
       expect(screen.getByText('Interactive Architectural Playground')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/playground');
       expect(screen.getAllByText('domain/user.ts').length).toBeGreaterThan(0);
 
-      // Switch to Architecture Docs using Navbar button
       const docsNav = screen.getAllByRole('button', { name: 'Architecture Docs' })[0];
       fireEvent.click(docsNav);
       expect(screen.getByText('Architecture Documentation Hub')).toBeInTheDocument();
+      expect(window.location.pathname).toMatch(/^\/docs/);
       expect(screen.getByText('Clean Architecture Preset')).toBeInTheDocument();
+    });
+
+    it('opens only one modal when pressing Cmd+K on Docs view', () => {
+      window.history.pushState(null, '', '/docs/getting-started');
+      render(<App />);
+
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const dialogs = screen.getAllByRole('dialog');
+      expect(dialogs).toHaveLength(1);
+      expect(dialogs[0]).toHaveAttribute('aria-label', 'Documentation Search Modal');
     });
   });
 });
