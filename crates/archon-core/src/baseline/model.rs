@@ -29,6 +29,39 @@ pub fn fnv1a_hash(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Returns a canonical rotation-invariant key for a cycle node list (e.g., `"a.ts->b.ts->c.ts->a.ts"`).
+fn canonical_cycle_key(cycle: &[String]) -> String {
+    if cycle.is_empty() {
+        return String::new();
+    }
+
+    let normalized: Vec<String> = cycle.iter().map(|n| normalize_path(n)).collect();
+    let is_closed = normalized.len() > 1 && normalized.first() == normalized.last();
+    let k = if is_closed {
+        normalized.len() - 1
+    } else {
+        normalized.len()
+    };
+
+    if k == 0 {
+        return String::new();
+    }
+
+    let mut min_idx = 0;
+    for i in 1..k {
+        if normalized[i] < normalized[min_idx] {
+            min_idx = i;
+        }
+    }
+
+    let mut rotated = Vec::with_capacity(k + 1);
+    for i in 0..k {
+        rotated.push(normalized[(min_idx + i) % k].as_str());
+    }
+    rotated.push(normalized[min_idx].as_str());
+    rotated.join("->")
+}
+
 /// Computes a deterministic 64-bit FNV-1a hex fingerprint for a violation signature.
 ///
 /// Incorporates the rule name, normalized source file, normalized target file, and symbol.
@@ -228,13 +261,18 @@ impl BaselineViolation {
                     .and_then(|s| s.to_file.as_ref())
                     .map(|f| normalize_path(f))
                     .or_else(|| c.cycle.get(1).map(|f| normalize_path(f)));
+                let cycle_key = canonical_cycle_key(&c.cycle);
                 let symbol = None;
-                let fingerprint = compute_fingerprint(
-                    &rule,
-                    &source_file,
-                    target_file.as_deref(),
-                    symbol.as_deref(),
-                );
+                let fingerprint = if cycle_key.is_empty() {
+                    compute_fingerprint(
+                        &rule,
+                        &source_file,
+                        target_file.as_deref(),
+                        symbol.as_deref(),
+                    )
+                } else {
+                    compute_fingerprint(&rule, "", None, Some(cycle_key.as_str()))
+                };
 
                 Self {
                     rule,
@@ -568,5 +606,57 @@ impl fmt::Display for BaselineComparison {
             self.net_new.len(),
             self.stale.len()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::RuleSeverity;
+    use crate::rules::violation::CycleViolation;
+
+    #[test]
+    fn test_distinct_cycles_with_same_first_edge_have_distinct_fingerprints() {
+        let c1 = CycleViolation::new(
+            vec![
+                "src/a.ts".into(),
+                "src/b.ts".into(),
+                "src/c.ts".into(),
+                "src/a.ts".into(),
+            ],
+            Vec::new(),
+            RuleSeverity::Error,
+            "cycle 1",
+        );
+        let c2 = CycleViolation::new(
+            vec![
+                "src/a.ts".into(),
+                "src/b.ts".into(),
+                "src/d.ts".into(),
+                "src/a.ts".into(),
+            ],
+            Vec::new(),
+            RuleSeverity::Error,
+            "cycle 2",
+        );
+
+        let b1 = BaselineViolation::from_violation(&Violation::Cycle(c1));
+        let b2 = BaselineViolation::from_violation(&Violation::Cycle(c2));
+        assert_ne!(b1.fingerprint, b2.fingerprint);
+
+        // Rotated representation of the same cycle should produce the same fingerprint
+        let c1_rotated = CycleViolation::new(
+            vec![
+                "src/b.ts".into(),
+                "src/c.ts".into(),
+                "src/a.ts".into(),
+                "src/b.ts".into(),
+            ],
+            Vec::new(),
+            RuleSeverity::Error,
+            "cycle 1 rotated",
+        );
+        let b1_rot = BaselineViolation::from_violation(&Violation::Cycle(c1_rotated));
+        assert_eq!(b1.fingerprint, b1_rot.fingerprint);
     }
 }

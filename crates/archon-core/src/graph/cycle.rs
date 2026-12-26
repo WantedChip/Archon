@@ -15,13 +15,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use petgraph::graph::NodeIndex;
 use petgraph::stable_graph::StableDiGraph;
+use petgraph::visit::EdgeRef;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CyclesConfig, RuleSeverity};
+use crate::config::CyclesConfig;
 use crate::graph::edge::{DependencyKind, GraphEdge};
 use crate::graph::node::{GraphNode, GraphNodeKind};
 use crate::graph::CodeGraph;
-use crate::rules::violation::CycleViolation;
 use crate::types::Span;
 
 /// A single step or directed hop along a detected circular dependency path.
@@ -86,28 +86,6 @@ pub struct DetectedCycle {
     pub break_point: Option<CycleBreakPoint>,
 }
 
-impl DetectedCycle {
-    /// Converts this detected cycle into a `CycleViolation` diagnostic.
-    pub fn to_violation(&self, severity: RuleSeverity) -> CycleViolation {
-        let cycle_str = self.nodes.join(" -> ");
-        let node_count = self.files.len().max(self.nodes.len().saturating_sub(1));
-        let message = format!(
-            "Circular dependency detected ({} nodes): {}",
-            node_count, cycle_str
-        );
-
-        CycleViolation {
-            severity,
-            cycle: self.nodes.clone(),
-            steps: self.steps.clone(),
-            files: self.files.clone(),
-            is_type_only: self.is_type_only,
-            break_point: self.break_point.clone(),
-            message,
-        }
-    }
-}
-
 /// Cycle detector implementing Tarjan's Strongly Connected Components algorithm
 /// and bounded BFS cycle extraction over `CodeGraph`.
 #[derive(Debug, Clone, Default)]
@@ -158,10 +136,13 @@ impl CycleDetector {
             }
 
             if scc.len() == 1 {
-                // Check for 1-node self-referential loop (u -> u)
+                // Check for 1-node self-referential loop (u -> u) across all parallel edges
                 let u = scc[0];
-                if let Some(edge_idx) = raw_graph.find_edge(u, u) {
-                    let edge = &raw_graph[edge_idx];
+                let self_edge = raw_graph
+                    .edges_connecting(u, u)
+                    .find(|e| !self.config.ignore_type_only || !e.weight().kind.is_type_only());
+                if let Some(edge_ref) = self_edge {
+                    let edge = edge_ref.weight();
                     let is_type_only = edge.kind.is_type_only();
                     if self.config.ignore_type_only && is_type_only {
                         continue;
@@ -240,15 +221,6 @@ impl CycleDetector {
         detected_cycles
     }
 
-    /// Detects circular dependency loops and converts them into `CycleViolation` diagnostics.
-    pub fn check_cycles(&self, graph: &CodeGraph) -> Vec<CycleViolation> {
-        let detected = self.detect_cycles(graph);
-        detected
-            .into_iter()
-            .map(|c| c.to_violation(self.config.severity))
-            .collect()
-    }
-
     /// Extracts elementary cycles from a strongly connected subgraph.
     fn extract_scc_cycles(
         &self,
@@ -271,48 +243,71 @@ impl CycleDetector {
                     continue;
                 }
 
-                // Find shortest directed path from neighbor back to u
-                if let Some(path) = self.find_shortest_scc_path(graph, neighbor, u, &scc_set) {
-                    let mut cycle_indices = Vec::with_capacity(path.len() + 1);
-                    cycle_indices.push(u);
-                    cycle_indices.extend(path);
+                // Find shortest directed path from neighbor back to u.
+                // If ignore_type_only is enabled and the shortest path yields a purely
+                // type-only cycle, retry while excluding type-only edges so a shorter
+                // type-only cycle cannot mask a longer runtime cycle.
+                let Some(initial_path) =
+                    self.find_shortest_scc_path(graph, neighbor, u, &scc_set, false)
+                else {
+                    continue;
+                };
 
-                    let cycle_length = cycle_indices.len().saturating_sub(1);
-                    if let Some(max_depth) = self.config.max_depth {
-                        if cycle_length > max_depth {
-                            continue;
-                        }
-                    }
+                let mut cycle_indices = Vec::with_capacity(initial_path.len() + 1);
+                cycle_indices.push(u);
+                cycle_indices.extend(initial_path);
 
-                    // Canonicalize node representation for deduplication
-                    let canonical_ids = self.canonicalize_cycle(graph, &cycle_indices);
-                    if !seen_canonical.insert(canonical_ids.clone()) {
+                let mut cycle_length = cycle_indices.len().saturating_sub(1);
+                let mut canonical_ids = self.canonicalize_cycle(graph, &cycle_indices);
+                let (mut steps, mut is_type_only) =
+                    self.build_cycle_steps(graph, &canonical_ids, &cycle_indices);
+
+                if self.config.ignore_type_only && is_type_only {
+                    if let Some(rt_path) =
+                        self.find_shortest_scc_path(graph, neighbor, u, &scc_set, true)
+                    {
+                        cycle_indices.clear();
+                        cycle_indices.push(u);
+                        cycle_indices.extend(rt_path);
+                        cycle_length = cycle_indices.len().saturating_sub(1);
+                        canonical_ids = self.canonicalize_cycle(graph, &cycle_indices);
+                        let built = self.build_cycle_steps(graph, &canonical_ids, &cycle_indices);
+                        steps = built.0;
+                        is_type_only = built.1;
+                    } else {
                         continue;
                     }
-
-                    // Build ordered steps and verify type-only filtering
-                    let (steps, is_type_only) =
-                        self.build_cycle_steps(graph, &canonical_ids, &cycle_indices);
-                    if self.config.ignore_type_only && is_type_only {
-                        continue;
-                    }
-
-                    let break_point = self.suggest_break_point(&steps);
-                    let files = self.extract_unique_files(graph, &cycle_indices);
-
-                    for &idx in &cycle_indices[..cycle_length] {
-                        covered_nodes.insert(idx);
-                    }
-
-                    detected.push(DetectedCycle {
-                        nodes: canonical_ids,
-                        steps,
-                        files,
-                        is_type_only,
-                        length: cycle_length,
-                        break_point,
-                    });
                 }
+
+                if self.config.ignore_type_only && is_type_only {
+                    continue;
+                }
+
+                if let Some(max_depth) = self.config.max_depth {
+                    if cycle_length > max_depth {
+                        continue;
+                    }
+                }
+
+                if !seen_canonical.insert(canonical_ids.clone()) {
+                    continue;
+                }
+
+                let break_point = self.suggest_break_point(&steps);
+                let files = self.extract_unique_files(graph, &cycle_indices);
+
+                for &idx in &cycle_indices[..cycle_length] {
+                    covered_nodes.insert(idx);
+                }
+
+                detected.push(DetectedCycle {
+                    nodes: canonical_ids,
+                    steps,
+                    files,
+                    is_type_only,
+                    length: cycle_length,
+                    break_point,
+                });
             }
         }
     }
@@ -324,6 +319,7 @@ impl CycleDetector {
         start: NodeIndex,
         target: NodeIndex,
         scc_set: &HashSet<NodeIndex>,
+        exclude_type_only: bool,
     ) -> Option<Vec<NodeIndex>> {
         if start == target {
             return Some(vec![target]);
@@ -343,7 +339,11 @@ impl CycleDetector {
                 break;
             }
 
-            for next in graph.neighbors_directed(current, petgraph::Direction::Outgoing) {
+            for edge_ref in graph.edges_directed(current, petgraph::Direction::Outgoing) {
+                if exclude_type_only && edge_ref.weight().kind.is_type_only() {
+                    continue;
+                }
+                let next = edge_ref.target();
                 if !scc_set.contains(&next) {
                     continue;
                 }

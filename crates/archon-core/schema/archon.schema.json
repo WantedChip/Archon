@@ -1,0 +1,366 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ArchonConfig",
+  "description": "Root configuration schema for Archon architectural boundary verification.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "JSON Schema URI for editor autocompletion and validation.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "baseline": {
+      "description": "Configuration for legacy baseline violation tracking.",
+      "default": {
+        "enabled": false,
+        "fail_on_untracked": true,
+        "path": "archon.todo.json"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/BaselineConfig"
+        }
+      ]
+    },
+    "cycles": {
+      "description": "Configuration for circular dependency detection.",
+      "default": {
+        "enabled": true,
+        "ignore_type_only": false,
+        "severity": "error"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/CyclesConfig"
+        }
+      ]
+    },
+    "ignore": {
+      "description": "Glob patterns for files or directories ignored during architectural scanning.",
+      "default": [
+        "**/node_modules/**",
+        "**/target/**",
+        "**/dist/**",
+        "**/.git/**",
+        "**/vendor/**",
+        "**/__pycache__/**",
+        "**/.venv/**"
+      ],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "layers": {
+      "description": "Architectural layer definitions partitioning the codebase.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LayerDefinition"
+      }
+    },
+    "public_api": {
+      "description": "Configuration for public API and facade boundary enforcement.",
+      "default": {
+        "enabled": false,
+        "enforce_layer_facades": false,
+        "severity": "error"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/PublicApiConfig"
+        }
+      ]
+    },
+    "require_ignore_reason": {
+      "description": "Whether inline ignore comments (`// archon-ignore`) require an explicit justification reason.",
+      "default": false,
+      "type": "boolean"
+    },
+    "root": {
+      "description": "Root directory for path resolution. Defaults to `\".\"`.",
+      "default": ".",
+      "type": "string"
+    },
+    "rules": {
+      "description": "Declarative boundary rules governing dependencies between layers.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RuleDefinition"
+      }
+    },
+    "version": {
+      "description": "Schema specification version (e.g. \"1\").",
+      "default": "1",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "BaselineConfig": {
+      "description": "Configuration for legacy baseline violation snapshots (`archon.todo.json`).",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Whether baseline violation tracking is enabled. Defaults to `false`.",
+          "default": false,
+          "type": "boolean"
+        },
+        "fail_on_untracked": {
+          "description": "Whether to fail the check if untracked new violations are introduced. Defaults to `true`.",
+          "default": true,
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Path to the baseline snapshot file. Defaults to `\"archon.todo.json\"`.",
+          "default": "archon.todo.json",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CyclesConfig": {
+      "description": "Configuration for circular dependency analysis and enforcement.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Whether circular dependency detection is enabled. Defaults to `true`.",
+          "default": true,
+          "type": "boolean"
+        },
+        "ignore_type_only": {
+          "description": "Whether to ignore cycles formed solely by compile-time type-only imports. Defaults to `false`.",
+          "default": false,
+          "type": "boolean"
+        },
+        "max_depth": {
+          "description": "Maximum cycle search depth or path length. `None` indicates unbounded traversal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "severity": {
+          "description": "Diagnostic severity when a circular dependency is detected. Defaults to `Error`.",
+          "default": "error",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuleSeverity"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LayerDefinition": {
+      "description": "Definition of an architectural layer identified by name and file glob patterns.",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "allowed_dependencies": {
+          "description": "Optional allowed dependencies (layers this layer is permitted to import).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "description": "Optional human-readable description of the layer's architectural purpose.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "facade": {
+          "description": "Optional explicit facade entry point for this layer (e.g. \"src/domain/index.ts\").",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Unique identifier for the layer (e.g. \"domain\", \"infrastructure\", \"ui\").",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Optional parent layer for hierarchical/nested layer architectures.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "patterns": {
+          "description": "Glob patterns matching source files belonging to this layer.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PublicApiConfig": {
+      "description": "Configuration for public API and facade visibility enforcement.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Whether public API visibility rules are enforced. Defaults to `false`.",
+          "default": false,
+          "type": "boolean"
+        },
+        "enforce_layer_facades": {
+          "description": "Whether cross-layer imports must strictly pass through designated layer facades. Defaults to `false`.",
+          "default": false,
+          "type": "boolean"
+        },
+        "entry_points": {
+          "description": "Entry points defining public surfaces for the codebase or packages.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "severity": {
+          "description": "Diagnostic severity when a private entity is accessed from outside. Defaults to `Error`.",
+          "default": "error",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuleSeverity"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuleDefinition": {
+      "description": "Declarative boundary rule restricting dependencies between architectural layers.",
+      "type": "object",
+      "required": [
+        "from"
+      ],
+      "properties": {
+        "allow": {
+          "description": "Target layers explicitly permitted to be imported by `from`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "description": "Target layers explicitly forbidden from being imported by `from`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from": {
+          "description": "The source layer originating the dependency.",
+          "type": "string"
+        },
+        "message": {
+          "description": "Optional custom diagnostic message to display on violation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "description": "Enforcement mode (`allow` or `deny`) when `to` is specified.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RuleMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Optional identifier or descriptive title for this rule.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "description": "Diagnostic severity when this rule is violated. Defaults to `Error`.",
+          "default": "error",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuleSeverity"
+            }
+          ]
+        },
+        "to": {
+          "description": "Single target layer (used in combination with `mode`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuleMode": {
+      "description": "Mode of enforcement for a layer boundary rule when a single target is specified.",
+      "oneOf": [
+        {
+          "description": "Target layer is permitted to be imported.",
+          "type": "string",
+          "enum": [
+            "allow"
+          ]
+        },
+        {
+          "description": "Target layer is forbidden from being imported.",
+          "type": "string",
+          "enum": [
+            "deny"
+          ]
+        }
+      ]
+    },
+    "RuleSeverity": {
+      "description": "Severity level for rule violations and configuration diagnostics.",
+      "oneOf": [
+        {
+          "description": "Violation fails the check and halts CI/builds.",
+          "type": "string",
+          "enum": [
+            "error"
+          ]
+        },
+        {
+          "description": "Violation generates a warning diagnostic without failing the check.",
+          "type": "string",
+          "enum": [
+            "warn"
+          ]
+        },
+        {
+          "description": "Violation generates an informational diagnostic.",
+          "type": "string",
+          "enum": [
+            "info"
+          ]
+        },
+        {
+          "description": "Rule is disabled.",
+          "type": "string",
+          "enum": [
+            "off"
+          ]
+        }
+      ]
+    }
+  }
+}

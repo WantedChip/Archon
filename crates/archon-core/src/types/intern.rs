@@ -182,7 +182,7 @@ impl ConcurrentInterner {
         }
 
         // Write-lock slow path
-        let mut guard = self.inner.write().expect("RwLock poisoned");
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.intern(s)
     }
 

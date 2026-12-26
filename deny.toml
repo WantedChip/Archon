@@ -55,13 +55,9 @@ allow = [
 # Confidence threshold for automated license detection
 confidence-threshold = 0.8
 
-# Clarifications for complex dual/compound license expressions
-[[licenses.clarify]]
-name = "unicode-ident"
-expression = "(MIT OR Apache-2.0) AND Unicode-3.0"
-license-files = [
-    { path = "LICENSE-UNICODE", hash = 0x0 }
-]
+# Note: unicode-ident (v1.0.26) declares `license = "(MIT OR Apache-2.0) AND Unicode-3.0"`
+# directly in its Cargo.toml, and all three licenses are allowed above. The previous
+# placeholder `[[licenses.clarify]]` block with `hash = 0x0` was removed.
 
 [licenses.private]
 # Archon workspace crates are private or published intentionally

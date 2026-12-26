@@ -336,10 +336,13 @@ impl GraphExporter {
     /// Transforms the code graph into Mermaid.js flowchart markdown diagram syntax.
     pub fn export_mermaid(&self, graph: &CodeGraph) -> Result<String> {
         let export_graph = self.build_export_graph(graph)?;
-        let direction = if self.options.direction.trim().is_empty() {
-            "TD"
-        } else {
-            self.options.direction.trim()
+        let direction = match self.options.direction.trim().to_ascii_uppercase().as_str() {
+            "TD" => "TD",
+            "TB" => "TB",
+            "BT" => "BT",
+            "LR" => "LR",
+            "RL" => "RL",
+            _ => "TD",
         };
 
         if export_graph.nodes.is_empty() {
@@ -1056,11 +1059,17 @@ fn escape_mermaid_label(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 8);
     for ch in name.chars() {
         match ch {
+            '#' => out.push_str("#35;"),
             '"' => out.push_str("#quot;"),
+            ';' => out.push_str("#59;"),
+            '[' => out.push_str("#91;"),
+            ']' => out.push_str("#93;"),
             '<' => out.push_str("#lt;"),
             '>' => out.push_str("#gt;"),
             '\n' => out.push_str("<br/>"),
             '\r' => {}
+            '{' => out.push_str("#123;"),
+            '}' => out.push_str("#125;"),
             _ => out.push(ch),
         }
     }
@@ -1072,8 +1081,16 @@ fn escape_mermaid_edge_label(label: &str) -> String {
     let mut out = String::with_capacity(label.len() + 4);
     for ch in label.chars() {
         match ch {
+            '#' => out.push_str("#35;"),
             '|' => out.push('/'),
             '"' => out.push_str("#quot;"),
+            ';' => out.push_str("#59;"),
+            '[' => out.push_str("#91;"),
+            ']' => out.push_str("#93;"),
+            '<' => out.push_str("#lt;"),
+            '>' => out.push_str("#gt;"),
+            '{' => out.push_str("#123;"),
+            '}' => out.push_str("#125;"),
             '\n' | '\r' => out.push(' '),
             _ => out.push(ch),
         }

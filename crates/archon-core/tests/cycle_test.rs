@@ -720,3 +720,76 @@ fn test_exact_call_site_locations_and_break_point_metadata() {
     let as_c = generic.as_cycle().expect("as_cycle succeeds");
     assert_eq!(as_c.files.len(), 2);
 }
+
+#[test]
+fn test_ignore_type_only_does_not_mask_runtime_cycles_or_self_loops() {
+    // 1. Short pure type-only cycle A <-> B must NOT mask longer runtime cycle A -> B -> C -> A
+    let mut graph = CodeGraph::new();
+    graph.add_or_get_node(GraphNode::file_node("src/a.ts"));
+    graph.add_or_get_node(GraphNode::file_node("src/b.ts"));
+    graph.add_or_get_node(GraphNode::file_node("src/c.ts"));
+
+    graph
+        .add_edge(
+            "src/a.ts",
+            "src/b.ts",
+            GraphEdge::new(DependencyKind::TypeOnlyImport),
+        )
+        .unwrap();
+    // Short type-only return edge B -> A
+    graph
+        .add_edge(
+            "src/b.ts",
+            "src/a.ts",
+            GraphEdge::new(DependencyKind::TypeOnlyImport),
+        )
+        .unwrap();
+    // Longer runtime path B -> C -> A (mixed cycle A -> B -> C -> A)
+    graph
+        .add_edge(
+            "src/b.ts",
+            "src/c.ts",
+            GraphEdge::new(DependencyKind::RuntimeImport),
+        )
+        .unwrap();
+    graph
+        .add_edge(
+            "src/c.ts",
+            "src/a.ts",
+            GraphEdge::new(DependencyKind::RuntimeImport),
+        )
+        .unwrap();
+
+    let detector = CycleDetector::with_config(CyclesConfig::default().with_ignore_type_only(true));
+    let cycles = detector.detect_cycles(&graph);
+    assert_eq!(
+        cycles.len(),
+        1,
+        "Longer runtime/mixed cycle must not be masked by shorter type-only cycle"
+    );
+    assert_eq!(cycles[0].length, 3);
+    assert!(!cycles[0].is_type_only);
+
+    // 2. Parallel self-loop edges (TypeOnlyImport + RuntimeImport): runtime self-loop must still be detected
+    let mut self_graph = CodeGraph::new();
+    self_graph.add_or_get_node(GraphNode::file_node("src/self.ts"));
+    self_graph
+        .add_edge(
+            "src/self.ts",
+            "src/self.ts",
+            GraphEdge::new(DependencyKind::TypeOnlyImport),
+        )
+        .unwrap();
+    self_graph
+        .add_edge(
+            "src/self.ts",
+            "src/self.ts",
+            GraphEdge::new(DependencyKind::RuntimeImport),
+        )
+        .unwrap();
+
+    let self_cycles = detector.detect_cycles(&self_graph);
+    assert_eq!(self_cycles.len(), 1, "Runtime self-loop must be detected");
+    assert_eq!(self_cycles[0].length, 1);
+    assert!(!self_cycles[0].is_type_only);
+}

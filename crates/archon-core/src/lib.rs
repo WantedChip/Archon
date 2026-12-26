@@ -1,8 +1,9 @@
 //! Core architectural analysis engine, graph abstractions, and rule verification for Archon.
 //!
-//! This crate is strictly decoupled from operating system filesystem I/O (`std::fs`),
-//! threading primitives, and native C bindings to maintain 100% `wasm32-unknown-unknown`
-//! compatibility.
+//! This crate is decoupled from operating system filesystem I/O (`std::fs`) in its core
+//! analysis paths and from native C bindings to maintain `wasm32-unknown-unknown` compatibility.
+//! Note: `ConcurrentInterner` and `RuleEngine` use `std::sync::RwLock` internally for thread-safe
+//! shared access on multi-threaded native hosts.
 
 pub mod baseline;
 pub mod cache;

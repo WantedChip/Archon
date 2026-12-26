@@ -36,7 +36,9 @@ fn test_typescript_barrel_and_facade_enforcement() {
     let config = ArchonConfig {
         layers,
         rules,
-        public_api: PublicApiConfig::default().with_enabled(true),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
         ..Default::default()
     };
 
@@ -127,7 +129,9 @@ fn test_python_init_and_all_export_enforcement() {
     let config = ArchonConfig {
         layers,
         rules,
-        public_api: PublicApiConfig::default().with_enabled(true),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
         ..Default::default()
     };
 
@@ -352,7 +356,9 @@ fn test_rust_lib_rs_facade_and_visibility_tiers() {
     let config = ArchonConfig {
         layers,
         rules,
-        public_api: PublicApiConfig::default().with_enabled(true),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
         ..Default::default()
     };
 
@@ -568,7 +574,8 @@ fn test_rule_engine_combined_evaluation_and_severity() {
         rules,
         public_api: PublicApiConfig::default()
             .with_enabled(true)
-            .with_severity(RuleSeverity::Warn),
+            .with_severity(RuleSeverity::Warn)
+            .with_enforce_layer_facades(true),
         ..Default::default()
     };
 
@@ -654,7 +661,9 @@ fn test_call_site_coordinates_and_deduplication() {
 
     let config = ArchonConfig {
         layers,
-        public_api: PublicApiConfig::default().with_enabled(true),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
         ..Default::default()
     };
 
@@ -755,4 +764,55 @@ fn test_custom_programmatic_facade_and_export_registration() {
     assert_eq!(v_dirty.len(), 1);
     assert!(v_dirty[0].message.contains("SecretImpl"));
     assert!(v_dirty[0].message.contains("not in the public export list"));
+}
+
+#[test]
+fn test_register_layer_facade_overrides_config_and_honors_enforce_flag() {
+    let layers = vec![
+        LayerDefinition::new("core", vec!["packages/core/**".to_string()])
+            .with_facade("packages/core/src/old_index.ts"),
+        LayerDefinition::new("app", vec!["packages/app/**".to_string()]),
+    ];
+
+    let mut graph = CodeGraph::new();
+    graph.add_or_get_node(GraphNode::file_node("packages/core/src/old_index.ts"));
+    graph.add_or_get_node(GraphNode::file_node("packages/core/src/new_index.ts"));
+    graph.add_or_get_node(GraphNode::file_node("packages/core/src/internal.ts"));
+    graph.add_or_get_node(GraphNode::file_node("packages/app/src/main.ts"));
+    graph
+        .add_edge(
+            "packages/app/src/main.ts",
+            "packages/core/src/new_index.ts",
+            GraphEdge::new(DependencyKind::RuntimeImport),
+        )
+        .unwrap();
+
+    // When enforce_layer_facades is false, importing non-facade file does not trigger facade error
+    let cfg_disabled = ArchonConfig {
+        layers: layers.clone(),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(false),
+        ..Default::default()
+    };
+    let engine_disabled = RuleEngine::new(cfg_disabled).unwrap();
+    assert!(engine_disabled.check_public_api(&graph).is_empty());
+
+    // When enforce_layer_facades is true, old_index.ts facade initially rejects new_index.ts
+    let cfg_enabled = ArchonConfig {
+        layers,
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
+        ..Default::default()
+    };
+    let mut engine = RuleEngine::new(cfg_enabled).unwrap();
+    assert_eq!(engine.check_public_api(&graph).len(), 1);
+
+    // Overriding facade via register_layer_facade must update lookup and clear the violation
+    engine
+        .checker_mut()
+        .register_layer_facade("core", "packages/core/src/new_index.ts")
+        .unwrap();
+    assert!(engine.check_public_api(&graph).is_empty());
 }

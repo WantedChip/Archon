@@ -417,19 +417,26 @@ impl BoundaryEvaluator {
                         );
 
                         if seen.insert(dedup_key) {
-                            violations.push(
-                                BoundaryViolation::new(
-                                    from_layer,
-                                    to_layer,
-                                    from_file,
-                                    constraint.severity,
-                                    &constraint.message,
-                                )
-                                .with_to_file(to_file.clone().unwrap_or_default())
-                                .with_target_symbol(target_symbol.clone().unwrap_or_default())
-                                .with_span(*span)
-                                .with_rule_name(constraint.rule_name.clone().unwrap_or_default()),
-                            );
+                            let mut v = BoundaryViolation::new(
+                                from_layer,
+                                to_layer,
+                                from_file,
+                                constraint.severity,
+                                &constraint.message,
+                            )
+                            .with_span(*span);
+
+                            if let Some(ref tf) = to_file {
+                                v = v.with_to_file(tf);
+                            }
+                            if let Some(ref sym) = target_symbol {
+                                v = v.with_target_symbol(sym);
+                            }
+                            if let Some(ref rn) = constraint.rule_name {
+                                v = v.with_rule_name(rn);
+                            }
+
+                            violations.push(v);
                         }
                     }
                 } else {

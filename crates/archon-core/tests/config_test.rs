@@ -673,3 +673,17 @@ fn test_rule_mode_display_and_severity_display() {
     assert_eq!(RuleMode::Allow.to_string(), "allow");
     assert_eq!(RuleMode::Deny.to_string(), "deny");
 }
+
+#[test]
+fn test_committed_json_schema_is_in_sync() {
+    let schema_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema/archon.schema.json");
+    let generated = generate_schema_json().expect("Schema JSON generation must succeed");
+    let committed = fs::read_to_string(&schema_path)
+        .expect("crates/archon-core/schema/archon.schema.json must exist");
+    assert_eq!(
+        committed.replace("\r\n", "\n").trim(),
+        generated.replace("\r\n", "\n").trim(),
+        "Committed archon.schema.json is out of sync with generate_schema_json()"
+    );
+}

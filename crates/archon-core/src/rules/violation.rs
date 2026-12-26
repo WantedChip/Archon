@@ -11,7 +11,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuleSeverity;
-use crate::graph::cycle::{CycleBreakPoint, CycleStep};
+use crate::graph::cycle::{CycleBreakPoint, CycleDetector, CycleStep, DetectedCycle};
+use crate::graph::CodeGraph;
 use crate::types::Span;
 
 /// An architectural boundary violation where a dependency violates layer constraints.
@@ -429,6 +430,40 @@ impl CycleViolation {
     /// Returns the suggested break point, if available.
     pub fn break_point(&self) -> Option<&CycleBreakPoint> {
         self.break_point.as_ref()
+    }
+}
+
+impl DetectedCycle {
+    /// Converts this detected cycle into a `CycleViolation` diagnostic.
+    pub fn to_violation(&self, severity: RuleSeverity) -> CycleViolation {
+        let cycle_str = self.nodes.join(" -> ");
+        let node_count = self.files.len().max(self.nodes.len().saturating_sub(1));
+        let message = format!(
+            "Circular dependency detected ({} nodes): {}",
+            node_count, cycle_str
+        );
+
+        CycleViolation {
+            severity,
+            cycle: self.nodes.clone(),
+            steps: self.steps.clone(),
+            files: self.files.clone(),
+            is_type_only: self.is_type_only,
+            break_point: self.break_point.clone(),
+            message,
+        }
+    }
+}
+
+impl CycleDetector {
+    /// Detects circular dependency loops and converts them into `CycleViolation` diagnostics.
+    pub fn check_cycles(&self, graph: &CodeGraph) -> Vec<CycleViolation> {
+        let detected = self.detect_cycles(graph);
+        let severity = self.config().severity;
+        detected
+            .into_iter()
+            .map(|c| c.to_violation(severity))
+            .collect()
     }
 }
 

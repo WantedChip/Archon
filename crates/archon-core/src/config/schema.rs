@@ -59,6 +59,7 @@ impl std::fmt::Display for RuleMode {
 
 /// Definition of an architectural layer identified by name and file glob patterns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LayerDefinition {
     /// Unique identifier for the layer (e.g. "domain", "infrastructure", "ui").
     pub name: String,
@@ -124,6 +125,7 @@ impl LayerDefinition {
 
 /// Declarative boundary rule restricting dependencies between architectural layers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RuleDefinition {
     /// Optional identifier or descriptive title for this rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +213,7 @@ fn default_true() -> bool {
 
 /// Configuration for circular dependency analysis and enforcement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CyclesConfig {
     /// Whether circular dependency detection is enabled. Defaults to `true`.
     #[serde(default = "default_true")]
@@ -273,6 +276,7 @@ impl CyclesConfig {
 
 /// Configuration for public API and facade visibility enforcement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PublicApiConfig {
     /// Whether public API visibility rules are enforced. Defaults to `false`.
     #[serde(default)]
@@ -339,6 +343,7 @@ fn default_baseline_path() -> String {
 
 /// Configuration for legacy baseline violation snapshots (`archon.todo.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BaselineConfig {
     /// Whether baseline violation tracking is enabled. Defaults to `false`.
     #[serde(default)]
@@ -411,6 +416,7 @@ fn default_version() -> Option<String> {
 
 /// Root configuration schema for Archon architectural boundary verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ArchonConfig {
     /// JSON Schema URI for editor autocompletion and validation.
     #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]

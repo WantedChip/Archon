@@ -106,6 +106,17 @@ impl RuleEngine {
         self.suppressions.parse_file(file, content);
     }
 
+    /// Removes all suppression directives and suppression violations for the specified file path.
+    pub fn remove_file_suppressions(&mut self, file: &str) {
+        self.suppressions.remove_file(file);
+    }
+
+    /// Replaces all suppression directives and suppression violations for the specified file path.
+    pub fn replace_file_suppressions(&mut self, file: &str, content: &str) {
+        self.suppressions.remove_file(file);
+        self.suppressions.parse_file(file, content);
+    }
+
     /// Registers an individual suppression directive in the engine.
     pub fn register_suppression(&mut self, suppression: Suppression) {
         self.suppressions.add_suppression(suppression);

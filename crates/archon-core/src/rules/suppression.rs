@@ -364,16 +364,22 @@ fn parse_directive_payload(payload: &str) -> (Vec<String>, Option<String>) {
         return (Vec::new(), just);
     }
 
-    // Case 3: Contains colon delimiter (e.g. "rule: reason" or "*: reason")
+    // Case 3: Contains colon delimiter in the rule token/list (e.g. "rule: reason",
+    // "rule1, rule2: reason", or "*: reason"), ignoring colons inside URLs or justification text.
     if let Some((rule_str, reason_str)) = trimmed.split_once(':') {
-        let rules = parse_rule_list(rule_str);
-        let reason = reason_str.trim();
-        let just = if reason.is_empty() {
-            None
-        } else {
-            Some(reason.to_string())
-        };
-        return (rules, just);
+        let is_rule_header = rule_str
+            .split(',')
+            .all(|part| !part.trim().chars().any(char::is_whitespace));
+        if is_rule_header {
+            let rules = parse_rule_list(rule_str);
+            let reason = reason_str.trim();
+            let just = if reason.is_empty() {
+                None
+            } else {
+                Some(reason.to_string())
+            };
+            return (rules, just);
+        }
     }
 
     // Case 4: Contains double dash delimiter (e.g. "rule -- reason" or "* -- reason")
@@ -427,22 +433,55 @@ const DIRECTIVE_CANDIDATES: &[(&str, DirectiveKind)] = &[
     ("archon_ignore", DirectiveKind::Line),
 ];
 
+/// Returns the byte index of the first comment start (`//`, `#`, or `/*`) outside quoted strings.
+fn comment_start_outside_strings(line: &str) -> Option<usize> {
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut chars = line.char_indices().peekable();
+
+    while let Some((idx, ch)) = chars.next() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+
+        match ch {
+            '"' | '\'' | '`' => {
+                in_quote = Some(ch);
+            }
+            '#' => return Some(idx),
+            '/' => {
+                if let Some(&(_, next_ch)) = chars.peek() {
+                    if next_ch == '/' || next_ch == '*' {
+                        return Some(idx);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
 /// Scans a source line for an Archon suppression directive comment.
 ///
+/// Ignores comment markers that appear inside quoted string literals.
 /// Returns `(token_start_idx, keyword, kind, remainder_after_keyword)` if found.
 fn find_directive(line: &str) -> Option<(usize, &str, DirectiveKind, &str)> {
+    let comment_start = comment_start_outside_strings(line)?;
+    let comment_slice = &line[comment_start..];
     for &(keyword, kind) in DIRECTIVE_CANDIDATES {
-        if let Some(pos) = line.find(keyword) {
-            let prefix = &line[..pos];
-            // Ensure the directive appears inside a comment or at start of line
-            let is_comment = prefix.contains("//")
-                || prefix.contains('#')
-                || prefix.contains("/*")
-                || prefix.trim().is_empty();
-            if is_comment {
-                let remainder = &line[pos + keyword.len()..];
-                return Some((pos, keyword, kind, remainder));
-            }
+        if let Some(rel_pos) = comment_slice.find(keyword) {
+            let pos = comment_start + rel_pos;
+            let remainder = &line[pos + keyword.len()..];
+            return Some((pos, keyword, kind, remainder));
         }
     }
     None
@@ -535,7 +574,6 @@ impl SuppressionTable {
                     self.suppression_violations.push(violation);
                 }
 
-                let is_standalone_comment = prefix.trim().is_empty();
                 let suppression = Suppression {
                     file: norm_file.clone(),
                     comment_line: line_num,
@@ -552,13 +590,7 @@ impl SuppressionTable {
                     justification,
                 };
 
-                self.add_suppression(suppression.clone());
-                if is_standalone_comment && kind == DirectiveKind::Line {
-                    self.line_suppressions
-                        .entry((norm_file.clone(), line_num + 1))
-                        .or_default()
-                        .push(suppression);
-                }
+                self.add_suppression(suppression);
             }
         }
     }
@@ -598,6 +630,16 @@ impl SuppressionTable {
         }
     }
 
+    /// Removes all suppression directives and suppression violations for the specified file path.
+    pub fn remove_file(&mut self, file: &str) {
+        let norm_file = normalize_path(file);
+        self.file_suppressions.remove(&norm_file);
+        self.line_suppressions.retain(|(f, _), _| f != &norm_file);
+        self.suppressions.retain(|s| s.file != norm_file);
+        self.suppression_violations
+            .retain(|sv| sv.file != norm_file);
+    }
+
     /// Clears all suppressions, fast indexes, and recorded suppression violations.
     pub fn clear(&mut self) {
         self.suppressions.clear();
@@ -610,6 +652,54 @@ impl SuppressionTable {
     pub fn is_suppressed(&self, violation: &Violation) -> bool {
         // Never suppress a suppression diagnostic itself
         if violation.as_suppression().is_some() {
+            return false;
+        }
+
+        if let Violation::Cycle(c) = violation {
+            let mut candidate_files: Vec<String> = Vec::with_capacity(c.files.len() + 1);
+            let primary = normalize_path(violation.file_path());
+            candidate_files.push(primary.clone());
+            for f in &c.files {
+                let nf = normalize_path(f);
+                if !candidate_files.contains(&nf) {
+                    candidate_files.push(nf);
+                }
+            }
+
+            // 1. File-level suppressions on any participating file
+            for nf in &candidate_files {
+                if let Some(file_supps) = self.file_suppressions.get(nf) {
+                    for s in file_supps {
+                        if s.matches_rule(violation) {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // 2. Line-level suppressions on any participating cycle step or primary location
+            for step in &c.steps {
+                if let (Some(ref step_file), Some(step_line)) = (&step.from_file, step.line) {
+                    let nf = normalize_path(step_file);
+                    if let Some(line_supps) = self.line_suppressions.get(&(nf, step_line)) {
+                        for s in line_supps {
+                            if s.matches_rule(violation) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(line) = violation.line() {
+                if let Some(line_supps) = self.line_suppressions.get(&(primary, line)) {
+                    for s in line_supps {
+                        if s.matches_rule(violation) {
+                            return true;
+                        }
+                    }
+                }
+            }
+
             return false;
         }
 
@@ -750,14 +840,15 @@ mod tests {
     fn test_suppression_table_line_and_next_line() {
         let mut table = SuppressionTable::new(false);
         let src = r#"
-// archon-ignore-line boundary: line 2 exception
-import { bad1 } from './bad';
-// archon-ignore-next-line: line 4 exception
+import { bad1 } from './bad'; // archon-ignore-line boundary: line 2 exception
+// archon-ignore-line boundary: standalone line 3 must NOT suppress line 4
 import { bad2 } from './bad';
+// archon-ignore-next-line: line 6 exception
 import { bad3 } from './bad';
+import { bad4 } from './bad';
 "#;
         table.parse_file("src/test.ts", src);
-        assert_eq!(table.len(), 2);
+        assert_eq!(table.len(), 3);
 
         let v2: Violation = BoundaryViolation::new(
             "app",
@@ -776,7 +867,7 @@ import { bad3 } from './bad';
             RuleSeverity::Error,
             "disallowed",
         )
-        .with_coordinates(5, 1)
+        .with_coordinates(4, 1)
         .into();
 
         let v6: Violation = BoundaryViolation::new(
@@ -789,9 +880,20 @@ import { bad3 } from './bad';
         .with_coordinates(6, 1)
         .into();
 
+        let v7: Violation = BoundaryViolation::new(
+            "app",
+            "infra",
+            "src/test.ts",
+            RuleSeverity::Error,
+            "disallowed",
+        )
+        .with_coordinates(7, 1)
+        .into();
+
         assert!(table.is_suppressed(&v2));
-        assert!(table.is_suppressed(&v4));
-        assert!(!table.is_suppressed(&v6));
+        assert!(!table.is_suppressed(&v4));
+        assert!(table.is_suppressed(&v6));
+        assert!(!table.is_suppressed(&v7));
     }
 
     #[test]
@@ -843,5 +945,91 @@ import { b } from './bad';
         assert!(table.suppression_violations()[0]
             .message
             .contains("requires an explicit justification"));
+    }
+
+    #[test]
+    fn test_comment_markers_in_strings_and_urls_in_justification() {
+        // String literal containing comment markers must not trigger directive detection
+        assert!(find_directive(r#"const s = "// archon-ignore-line";"#).is_none());
+        assert!(find_directive(r#"const s = '/* archon-ignore-file */';"#).is_none());
+        assert!(find_directive(r##"const s = "# archon-ignore-line";"##).is_none());
+        // Escaped quote inside string must stay inside string
+        assert!(find_directive(r#"const s = "a \" // archon-ignore-line";"#).is_none());
+        // Real trailing comment after string containing comment marker must still work
+        assert!(
+            find_directive(r#"const s = "a // fake"; // archon-ignore-line boundary"#).is_some()
+        );
+
+        // URL colon in justification must not be treated as rule delimiter
+        let (rules, reason) = parse_directive_payload("boundary see https://example.com");
+        assert_eq!(rules, vec!["boundary"]);
+        assert_eq!(reason.as_deref(), Some("see https://example.com"));
+
+        let (rules, reason) = parse_directive_payload("* see https://example.com/docs");
+        assert!(rules.is_empty());
+        assert_eq!(reason.as_deref(), Some("see https://example.com/docs"));
+    }
+
+    #[test]
+    fn test_remove_file_clears_only_target_file() {
+        let mut table = SuppressionTable::new(true);
+        table.parse_file(
+            "src/a.ts",
+            "// archon-ignore-file boundary: legacy\nimport x from './x'; // archon-ignore-line\n",
+        );
+        table.parse_file("src/b.ts", "// archon-ignore-file boundary: keep\n");
+        assert_eq!(table.suppression_violations().len(), 1);
+        table.remove_file("src/a.ts");
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.suppressions()[0].file, "src/b.ts");
+        assert!(table.suppression_violations().is_empty());
+    }
+
+    #[test]
+    fn test_cycle_suppression_matches_participating_files_and_steps() {
+        use crate::graph::CycleStep;
+        use crate::rules::violation::CycleViolation;
+        use crate::types::relation::DependencyKind;
+
+        let mut table = SuppressionTable::new(false);
+        table.parse_file("src/b.ts", "// archon-ignore-file cycle: approved cycle\n");
+
+        let cycle = CycleViolation::new(
+            vec!["src/a.ts".into(), "src/b.ts".into(), "src/a.ts".into()],
+            vec![
+                CycleStep {
+                    from: "src/a.ts".into(),
+                    to: "src/b.ts".into(),
+                    from_file: Some("src/a.ts".into()),
+                    to_file: Some("src/b.ts".into()),
+                    kind: DependencyKind::RuntimeImport,
+                    weight: 1,
+                    span: None,
+                    line: Some(1),
+                    column: Some(1),
+                },
+                CycleStep {
+                    from: "src/b.ts".into(),
+                    to: "src/a.ts".into(),
+                    from_file: Some("src/b.ts".into()),
+                    to_file: Some("src/a.ts".into()),
+                    kind: DependencyKind::RuntimeImport,
+                    weight: 1,
+                    span: None,
+                    line: Some(5),
+                    column: Some(1),
+                },
+            ],
+            RuleSeverity::Error,
+            "cycle",
+        );
+        assert!(table.is_suppressed(&Violation::Cycle(cycle.clone())));
+
+        let mut line_table = SuppressionTable::new(false);
+        line_table.parse_file(
+            "src/b.ts",
+            "\n\n\n\nimport { a } from './a'; // archon-ignore-line cycle: step 2\n",
+        );
+        assert!(line_table.is_suppressed(&Violation::Cycle(cycle)));
     }
 }

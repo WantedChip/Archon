@@ -715,3 +715,32 @@ fn test_layer_color_palette() {
     assert_eq!(c1, c2);
     assert!(c1.starts_with('#'));
 }
+
+#[test]
+fn test_mermaid_direction_allowlist_and_label_injection_hardening() {
+    let mut graph = CodeGraph::new();
+    graph.add_or_get_node(GraphNode::new(
+        "a",
+        GraphNodeKind::Module,
+        "A#;[]{}<>\"\n%%{init:{\"theme\":\"dark\"}}%%",
+    ));
+    graph.add_or_get_node(GraphNode::new("b", GraphNodeKind::Module, "B"));
+    graph
+        .add_edge("a", "b", GraphEdge::new(DependencyKind::RuntimeImport))
+        .unwrap();
+
+    // Invalid direction injection falls back to TD
+    let opts = ExportOptions::mermaid().with_direction("LR\nclick A href \"javascript:alert(1)\"");
+    let mermaid = graph.export_mermaid(&opts).unwrap();
+    assert!(mermaid.starts_with("flowchart TD\n"));
+    assert!(!mermaid.contains("javascript:alert"));
+    assert!(mermaid.contains("#35;"));
+    assert!(mermaid.contains("#59;"));
+    assert!(mermaid.contains("#91;"));
+    assert!(mermaid.contains("#93;"));
+    assert!(mermaid.contains("#123;"));
+    assert!(mermaid.contains("#125;"));
+    assert!(mermaid.contains("#lt;"));
+    assert!(mermaid.contains("#gt;"));
+    assert!(mermaid.contains("#quot;"));
+}

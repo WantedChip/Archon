@@ -401,7 +401,9 @@ fn test_specific_rule_vs_wildcard_matching() {
     let config = ArchonConfig {
         layers,
         rules,
-        public_api: PublicApiConfig::default().with_enabled(true),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
         require_ignore_reason: false,
         ..Default::default()
     };
@@ -477,7 +479,9 @@ fn test_category_boundary_vs_public_api() {
     let config = ArchonConfig {
         layers,
         rules,
-        public_api: PublicApiConfig::default().with_enabled(true),
+        public_api: PublicApiConfig::default()
+            .with_enabled(true)
+            .with_enforce_layer_facades(true),
         require_ignore_reason: false,
         ..Default::default()
     };

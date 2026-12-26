@@ -237,7 +237,8 @@ impl PublicApiChecker {
         self.config.severity != RuleSeverity::Off
             && (self.config.enabled
                 || self.config.enforce_layer_facades
-                || !self.layer_facades.is_empty())
+                || !self.layer_facades.is_empty()
+                || !self.layer_facades_by_name.is_empty())
     }
 
     /// Sets whether public API enforcement is enabled.
@@ -248,6 +249,11 @@ impl PublicApiChecker {
     /// Registers a facade pattern for the specified layer name.
     pub fn register_layer_facade(&mut self, layer_name: &str, facade_pattern: &str) -> Result<()> {
         let info = LayerFacadeInfo::new(layer_name, facade_pattern)?;
+        for existing in self.layer_facades.values_mut() {
+            if existing.layer_name == layer_name {
+                *existing = info.clone();
+            }
+        }
         self.layer_facades_by_name
             .insert(layer_name.to_string(), info);
         Ok(())
@@ -366,43 +372,45 @@ impl PublicApiChecker {
             // -----------------------------------------------------------------
             // Check 1: Layer Facade Boundary Check
             // -----------------------------------------------------------------
-            if let Some(to_id) = to_layer_id {
-                let to_layer = matcher.layer_name(to_id);
-                let facade_info_opt = self
-                    .layer_facades
-                    .get(&to_id)
-                    .or_else(|| self.layer_facades_by_name.get(to_layer));
+            if self.config.enforce_layer_facades {
+                if let Some(to_id) = to_layer_id {
+                    let to_layer = matcher.layer_name(to_id);
+                    let facade_info_opt = self
+                        .layer_facades_by_name
+                        .get(to_layer)
+                        .or_else(|| self.layer_facades.get(&to_id));
 
-                if let Some(facade_info) = facade_info_opt {
-                    let is_external_layer = from_layer_id != Some(to_id);
-                    if is_external_layer {
-                        let is_facade = facade_info.matches(&norm_to_file)
-                            || self.registered_facades.contains(&norm_to_file);
+                    if let Some(facade_info) = facade_info_opt {
+                        let is_external_layer = from_layer_id != Some(to_id);
+                        if is_external_layer {
+                            let is_facade = facade_info.matches(&norm_to_file)
+                                || self.registered_facades.contains(&norm_to_file);
 
-                        if !is_facade {
-                            file_violated = true;
-                            let msg = format!(
-                                "Direct import into layer '{}' at '{}' violates layer facade policy. External access must go through designated facade '{}'.",
-                                to_layer, to_file, facade_info.facade_pattern
-                            );
+                            if !is_facade {
+                                file_violated = true;
+                                let msg = format!(
+                                    "Direct import into layer '{}' at '{}' violates layer facade policy. External access must go through designated facade '{}'.",
+                                    to_layer, to_file, facade_info.facade_pattern
+                                );
 
-                            self.emit_violation(
-                                &mut violations,
-                                &mut seen,
-                                src_idx.index(),
-                                tgt_idx.index(),
-                                edge,
-                                source_node,
-                                from_file,
-                                to_file,
-                                from_layer_name.as_deref(),
-                                Some(to_layer),
-                                target_symbol.as_deref(),
-                                Some(&facade_info.facade_pattern),
-                                Some(&format!("{}_facade", to_layer)),
-                                msg,
-                                REASON_LAYER_FACADE,
-                            );
+                                self.emit_violation(
+                                    &mut violations,
+                                    &mut seen,
+                                    src_idx.index(),
+                                    tgt_idx.index(),
+                                    edge,
+                                    source_node,
+                                    from_file,
+                                    to_file,
+                                    from_layer_name.as_deref(),
+                                    Some(to_layer),
+                                    target_symbol.as_deref(),
+                                    Some(&facade_info.facade_pattern),
+                                    Some(&format!("{}_facade", to_layer)),
+                                    msg,
+                                    REASON_LAYER_FACADE,
+                                );
+                            }
                         }
                     }
                 }

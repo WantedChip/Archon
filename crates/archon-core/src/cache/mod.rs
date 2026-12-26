@@ -326,6 +326,19 @@ impl CacheEngine {
         self.manifest.remove(path).is_some()
     }
 
+    /// Retains only cached entries whose normalized path exists in `valid_paths`.
+    ///
+    /// Returns the number of pruned entries.
+    pub fn retain_paths(&mut self, valid_paths: &std::collections::HashSet<String>) -> usize {
+        let normalized_valid: std::collections::HashSet<String> =
+            valid_paths.iter().map(|p| normalize_path(p)).collect();
+        let before = self.manifest.entries.len();
+        self.manifest
+            .entries
+            .retain(|k, _| normalized_valid.contains(k));
+        before.saturating_sub(self.manifest.entries.len())
+    }
+
     /// Clears all cached file entries from memory.
     pub fn clear(&mut self) {
         self.manifest.clear();
@@ -397,12 +410,32 @@ impl CacheEngine {
             )));
         }
 
-        // Replace target file atomically
+        // Replace target file atomically; if rename fails because target already exists (e.g. Windows),
+        // move target to a temporary backup before renaming the new file into place, restoring on failure.
         if let Err(e) = std::fs::rename(&tmp_path, target) {
-            // On Windows or certain filesystems, rename may fail if target already exists
             if target.exists() {
-                let _ = std::fs::remove_file(target);
+                let bak_filename = format!(
+                    ".archon_cache_{}_{}.bak",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                );
+                let bak_path = parent_dir.join(bak_filename);
+
+                if let Err(bak_err) = std::fs::rename(target, &bak_path) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(ArchonError::CacheError(format!(
+                        "Failed to move existing cache file {} to backup {}: {bak_err} (initial error: {e})",
+                        target.display(),
+                        bak_path.display()
+                    )));
+                }
+
                 if let Err(retry_err) = std::fs::rename(&tmp_path, target) {
+                    // Attempt to restore previous cache file from backup
+                    let _ = std::fs::rename(&bak_path, target);
                     let _ = std::fs::remove_file(&tmp_path);
                     return Err(ArchonError::CacheError(format!(
                         "Failed to replace cache file {} with {}: {retry_err} (initial error: {e})",
@@ -410,6 +443,8 @@ impl CacheEngine {
                         tmp_path.display()
                     )));
                 }
+
+                let _ = std::fs::remove_file(&bak_path);
             } else {
                 let _ = std::fs::remove_file(&tmp_path);
                 return Err(ArchonError::CacheError(format!(
@@ -598,5 +633,24 @@ mod tests {
         engine.set_config_hash(0x2000);
         assert_eq!(engine.len(), 0);
         assert_eq!(engine.config_hash(), 0x2000);
+    }
+
+    #[test]
+    fn test_retain_paths_prunes_stale_entries() {
+        let mut engine = CacheEngine::new(0x1234);
+        engine.insert("src/keep.ts", 0x1, vec![], vec![], 10, 100);
+        engine.insert("src/drop.ts", 0x2, vec![], vec![], 10, 100);
+        engine.insert("src/also_keep.ts", 0x3, vec![], vec![], 10, 100);
+
+        let mut valid = std::collections::HashSet::new();
+        valid.insert(r".\src\keep.ts".to_string());
+        valid.insert("src/also_keep.ts".to_string());
+
+        let pruned = engine.retain_paths(&valid);
+        assert_eq!(pruned, 1);
+        assert_eq!(engine.len(), 2);
+        assert!(engine.manifest().contains_file("src/keep.ts"));
+        assert!(engine.manifest().contains_file("src/also_keep.ts"));
+        assert!(!engine.manifest().contains_file("src/drop.ts"));
     }
 }
