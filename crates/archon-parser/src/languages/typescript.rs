@@ -31,7 +31,8 @@ impl TypeScriptParser {
     /// Uses TSX grammar for `.tsx` and `.jsx` to correctly parse JSX tags and expressions;
     /// uses TypeScript grammar for `.ts`, `.js`, `.mjs`, `.cjs`.
     pub fn select_language(&self, file_id: &str) -> tree_sitter::Language {
-        if file_id.ends_with(".tsx") || file_id.ends_with(".jsx") {
+        let lower = file_id.to_ascii_lowercase();
+        if lower.ends_with(".tsx") || lower.ends_with(".jsx") {
             tree_sitter_typescript::LANGUAGE_TSX.into()
         } else {
             tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
@@ -71,7 +72,7 @@ impl LanguageParser for TypeScriptParser {
         match path.extension().and_then(|ext| ext.to_str()) {
             Some(ext) => matches!(
                 ext.to_ascii_lowercase().as_str(),
-                "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs"
+                "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts"
             ),
             None => false,
         }
@@ -1128,5 +1129,26 @@ impl<'a> TypeScriptExtractor<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_select_language_case_insensitive_and_mts_cts() {
+        let parser = TypeScriptParser::new();
+        assert!(parser.can_parse(Path::new("mod.mts")));
+        assert!(parser.can_parse(Path::new("mod.cts")));
+        assert!(parser.can_parse(Path::new("Component.TSX")));
+        assert!(parser.can_parse(Path::new("Component.JSX")));
+
+        let tsx_lang: tree_sitter::Language = tree_sitter_typescript::LANGUAGE_TSX.into();
+        let ts_lang: tree_sitter::Language = tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into();
+        assert_eq!(parser.select_language("App.TSX"), tsx_lang);
+        assert_eq!(parser.select_language("App.JSX"), tsx_lang);
+        assert_eq!(parser.select_language("mod.mts"), ts_lang);
+        assert_eq!(parser.select_language("mod.cts"), ts_lang);
     }
 }

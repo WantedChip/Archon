@@ -9,6 +9,7 @@ description = "Tree-Sitter multi-language parsers and polyglot path resolution a
 
 [dependencies]
 archon-core.workspace = true
+globset.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

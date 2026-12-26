@@ -176,6 +176,23 @@ impl TypeScriptResolver {
         Ok(())
     }
 
+    /// Returns true if `candidate` stays within `self.workspace_root` after normalization
+    /// (and canonicalization when both paths exist on disk).
+    fn is_within_workspace(&self, candidate: &Path) -> bool {
+        let norm_root = normalize_path(&self.workspace_root);
+        let norm_candidate = normalize_path(candidate);
+        if !norm_candidate.starts_with(&norm_root) {
+            return false;
+        }
+        if let (Ok(canon_root), Ok(canon_cand)) = (
+            fs::canonicalize(&self.workspace_root),
+            fs::canonicalize(&norm_candidate),
+        ) {
+            return canon_cand.starts_with(&canon_root);
+        }
+        true
+    }
+
     /// Attempt to probe a candidate file or directory into a concrete existing file.
     fn probe_candidate(&self, candidate: &Path) -> Option<PathBuf> {
         let norm = normalize_path(candidate);
@@ -185,12 +202,15 @@ impl TypeScriptResolver {
             return Some(norm);
         }
 
-        // 2. ESM import remapping: if candidate ends in .js or .jsx, try .ts/.tsx first
+        // 2. ESM import remapping: if candidate ends in .js/.jsx/.mjs/.cjs, try .ts/.tsx/.d.ts first
         if let Some(ext) = norm.extension().and_then(|s| s.to_str()) {
             if ext == "js" || ext == "jsx" || ext == "mjs" || ext == "cjs" {
                 let stem = norm.with_extension("");
                 for ts_ext in &["ts", "tsx", "d.ts"] {
-                    let ts_candidate = stem.with_extension(ts_ext);
+                    let mut os = stem.as_os_str().to_os_string();
+                    os.push(".");
+                    os.push(ts_ext);
+                    let ts_candidate = PathBuf::from(os);
                     if ts_candidate.is_file() {
                         return Some(normalize_path(&ts_candidate));
                     }
@@ -200,13 +220,10 @@ impl TypeScriptResolver {
 
         // 3. Probe with extensions (.ts, .tsx, .d.ts, .js, .jsx, etc.)
         for ext in TS_EXTENSIONS {
-            let with_ext = if *ext == "d.ts" {
-                let mut os = norm.as_os_str().to_os_string();
-                os.push(".d.ts");
-                PathBuf::from(os)
-            } else {
-                norm.with_extension(ext)
-            };
+            let mut os = norm.as_os_str().to_os_string();
+            os.push(".");
+            os.push(ext);
+            let with_ext = PathBuf::from(os);
             if with_ext.is_file() {
                 return Some(normalize_path(&with_ext));
             }
@@ -292,13 +309,21 @@ impl TypeScriptResolver {
 
     /// Probe node_modules in workspace
     fn resolve_node_modules(&self, specifier: &str) -> Option<ResolvedPath> {
-        let node_modules_dir = self.workspace_root.join("node_modules").join(specifier);
+        let node_modules_root = normalize_path(&self.workspace_root.join("node_modules"));
+        let node_modules_dir = normalize_path(&node_modules_root.join(specifier));
+        if !node_modules_dir.starts_with(&node_modules_root)
+            || !self.is_within_workspace(&node_modules_dir)
+        {
+            return None;
+        }
         if let Some(found) = self.probe_candidate(&node_modules_dir) {
-            return Some(ResolvedPath {
-                target: ResolvedTarget::File(found),
-                raw_specifier: specifier.to_string(),
-                is_external: true,
-            });
+            if self.is_within_workspace(&found) {
+                return Some(ResolvedPath {
+                    target: ResolvedTarget::File(found),
+                    raw_specifier: specifier.to_string(),
+                    is_external: true,
+                });
+            }
         }
 
         None
@@ -335,8 +360,19 @@ impl PathResolver for TypeScriptResolver {
 
         // 2. Absolute imports starting with / (relative to workspace or root)
         if trimmed.starts_with('/') {
-            let candidate = self.workspace_root.join(trimmed.trim_start_matches('/'));
+            let candidate =
+                normalize_path(&self.workspace_root.join(trimmed.trim_start_matches('/')));
+            if !self.is_within_workspace(&candidate) {
+                return Err(ResolverError::InvalidSpecifier(format!(
+                    "Import path escapes workspace root: '{trimmed}'"
+                )));
+            }
             if let Some(found) = self.probe_candidate(&candidate) {
+                if !self.is_within_workspace(&found) {
+                    return Err(ResolverError::InvalidSpecifier(format!(
+                        "Import path escapes workspace root: '{trimmed}'"
+                    )));
+                }
                 return Ok(ResolvedPath::file(found, trimmed));
             }
         }
@@ -431,26 +467,36 @@ fn strip_json_comments_and_trailing_commas(input: &str) -> String {
         result.push(c);
     }
 
-    // Clean up trailing commas before '}' or ']'
+    // Clean up trailing commas before '}' or ']' (UTF-8 safe, outside string literals)
     let mut cleaned = String::with_capacity(result.len());
-    let bytes = result.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b',' {
-            // Look ahead for next non-whitespace character
-            let mut j = i + 1;
-            while j < bytes.len()
-                && (bytes[j] == b' ' || bytes[j] == b'\t' || bytes[j] == b'\r' || bytes[j] == b'\n')
-            {
-                j += 1;
+    let mut iter = result.chars().peekable();
+    let mut in_str = false;
+    let mut esc = false;
+    while let Some(c) = iter.next() {
+        if in_str {
+            cleaned.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
             }
-            if j < bytes.len() && (bytes[j] == b'}' || bytes[j] == b']') {
-                i = j;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            cleaned.push(c);
+            continue;
+        }
+        if c == ',' {
+            let mut lookahead = iter.clone();
+            let next_non_ws = lookahead.find(|ch| !matches!(ch, ' ' | '\t' | '\r' | '\n'));
+            if matches!(next_non_ws, Some('}') | Some(']')) {
                 continue;
             }
         }
-        cleaned.push(bytes[i] as char);
-        i += 1;
+        cleaned.push(c);
     }
 
     cleaned
@@ -481,6 +527,80 @@ mod tests {
         assert_eq!(
             config.compiler_options.unwrap().base_url,
             Some(".".to_string())
+        );
+    }
+
+    #[test]
+    fn test_strip_json_comments_preserves_utf8() {
+        let json = r#"{
+            // 日本語コメント
+            "compilerOptions": {
+                "baseUrl": "./café",
+                "paths": {
+                    "@日本語/*": ["src/café/*"],
+                    "@comma/*": ["a, }"],
+                },
+            },
+        }"#;
+        let cleaned = strip_json_comments_and_trailing_commas(json);
+        let config: TsConfig = serde_json::from_str(&cleaned).expect("UTF-8 tsconfig should parse");
+        let opts = config.compiler_options.unwrap();
+        assert_eq!(opts.base_url.as_deref(), Some("./café"));
+        let paths = opts.paths.unwrap();
+        assert_eq!(
+            paths.get("@日本語/*").unwrap(),
+            &vec!["src/café/*".to_string()]
+        );
+        assert_eq!(paths.get("@comma/*").unwrap(), &vec!["a, }".to_string()]);
+    }
+
+    #[test]
+    fn test_probe_candidate_dotted_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let target = src.join("user.service.ts");
+        fs::write(&target, "export class UserService {}").unwrap();
+        let decoys = src.join("user.ts");
+        fs::write(&decoys, "export class Wrong {}").unwrap();
+        let caller = src.join("index.ts");
+        fs::write(&caller, "import './user.service';").unwrap();
+
+        let resolver = TypeScriptResolver::new(root);
+        let resolved = resolver.resolve(&caller, "./user.service").unwrap();
+        assert_eq!(resolved.as_file(), Some(normalize_path(&target).as_path()));
+
+        let resolved_esm = resolver.resolve(&caller, "./user.service.js").unwrap();
+        assert_eq!(
+            resolved_esm.as_file(),
+            Some(normalize_path(&target).as_path())
+        );
+    }
+
+    #[test]
+    fn test_rejects_traversal_escaping_workspace_root() {
+        let parent = tempfile::tempdir().unwrap();
+        let workspace = parent.path().join("workspace");
+        fs::create_dir_all(workspace.join("src")).unwrap();
+        fs::create_dir_all(workspace.join("node_modules")).unwrap();
+        let secret = parent.path().join("secret.ts");
+        fs::write(&secret, "export const secret = 1;").unwrap();
+        let caller = workspace.join("src/index.ts");
+        fs::write(&caller, "").unwrap();
+
+        let resolver = TypeScriptResolver::new(&workspace);
+
+        let err = resolver.resolve(&caller, "/../secret");
+        assert!(
+            matches!(err, Err(ResolverError::InvalidSpecifier(_))),
+            "Expected InvalidSpecifier for escaping absolute import, got {err:?}"
+        );
+
+        let nm_res = resolver.resolve_node_modules("../../secret");
+        assert!(
+            nm_res.is_none(),
+            "node_modules traversal escaping workspace root must return None"
         );
     }
 }

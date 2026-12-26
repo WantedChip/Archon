@@ -78,15 +78,35 @@ impl GoResolver {
         let go_work = self.workspace_root.join("go.work");
         if go_work.is_file() {
             if let Ok(content) = fs::read_to_string(&go_work) {
+                let mut in_use_block = false;
                 for line in content.lines() {
-                    let trimmed = line.trim();
-                    let dir_candidate = trimmed
-                        .trim_start_matches("use")
-                        .trim()
-                        .trim_matches('(')
-                        .trim_matches(')')
-                        .trim();
-                    if !dir_candidate.is_empty() && !dir_candidate.starts_with("//") {
+                    let line_no_comment = line.split("//").next().unwrap_or("").trim();
+                    if line_no_comment.is_empty() {
+                        continue;
+                    }
+                    let dir_candidate = if in_use_block {
+                        if line_no_comment == ")" {
+                            in_use_block = false;
+                            continue;
+                        }
+                        line_no_comment.trim_matches('"').trim()
+                    } else if line_no_comment == "use (" {
+                        in_use_block = true;
+                        continue;
+                    } else if let Some(rest) = line_no_comment
+                        .strip_prefix("use ")
+                        .or_else(|| line_no_comment.strip_prefix("use\t"))
+                    {
+                        let rest = rest.trim();
+                        if rest == "(" {
+                            in_use_block = true;
+                            continue;
+                        }
+                        rest.trim_matches('"').trim()
+                    } else {
+                        continue;
+                    };
+                    if !dir_candidate.is_empty() {
                         let mod_path = self.workspace_root.join(dir_candidate).join("go.mod");
                         if mod_path.is_file() {
                             if let Ok(info) = parse_go_mod(&mod_path) {
@@ -210,8 +230,10 @@ impl PathResolver for GoResolver {
                     return Ok(ResolvedPath::directory(target_dir, trimmed));
                 }
 
-                // Even if directory doesn't physically exist yet in test/mock, return normalized target
-                return Ok(ResolvedPath::directory(target_dir, trimmed));
+                return Err(ResolverError::NotFound {
+                    specifier: trimmed.to_string(),
+                    source_file: source_file.to_path_buf(),
+                });
             }
         }
 
@@ -253,10 +275,10 @@ pub fn parse_go_mod(go_mod_path: &Path) -> Result<GoModuleInfo, ResolverError> {
     let mut in_replace_block = false;
 
     for line in content.lines() {
-        let trimmed = line.trim();
+        let trimmed = line.split("//").next().unwrap_or("").trim();
 
         // Skip comments and empty lines
-        if trimmed.is_empty() || trimmed.starts_with("//") {
+        if trimmed.is_empty() {
             continue;
         }
 
@@ -265,9 +287,7 @@ pub fn parse_go_mod(go_mod_path: &Path) -> Result<GoModuleInfo, ResolverError> {
                 in_replace_block = false;
                 continue;
             }
-            if let Some((old_part, new_part)) = trimmed.split_once("=>") {
-                let old_str = old_part.trim().to_string();
-                let new_str = new_part.trim().to_string();
+            if let Some((old_str, new_str)) = parse_replace_directive(trimmed) {
                 replacements.insert(old_str, new_str);
             }
             continue;
@@ -280,9 +300,7 @@ pub fn parse_go_mod(go_mod_path: &Path) -> Result<GoModuleInfo, ResolverError> {
             in_replace_block = true;
         } else if let Some(stripped) = trimmed.strip_prefix("replace ") {
             let rest = stripped.trim();
-            if let Some((old_part, new_part)) = rest.split_once("=>") {
-                let old_str = old_part.trim().to_string();
-                let new_str = new_part.trim().to_string();
+            if let Some((old_str, new_str)) = parse_replace_directive(rest) {
                 replacements.insert(old_str, new_str);
             }
         }
@@ -300,4 +318,84 @@ pub fn parse_go_mod(go_mod_path: &Path) -> Result<GoModuleInfo, ResolverError> {
         dir,
         replacements,
     })
+}
+
+fn parse_replace_directive(line: &str) -> Option<(String, String)> {
+    let (old_part, new_part) = line.split_once("=>")?;
+    let old_path = old_part.split_whitespace().next()?.to_string();
+    let new_path = new_part.split_whitespace().next()?.to_string();
+    if old_path.is_empty() || new_path.is_empty() {
+        None
+    } else {
+        Some((old_path, new_path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_go_work_preserves_use_prefix_in_directory_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("go.work"),
+            "go 1.22\n\nuse (\n\t./user-service\n)\n",
+        )
+        .unwrap();
+        let svc_dir = root.join("user-service");
+        fs::create_dir_all(&svc_dir).unwrap();
+        fs::write(
+            svc_dir.join("go.mod"),
+            "module github.com/acme/user-service\n",
+        )
+        .unwrap();
+
+        let resolver = GoResolver::new(root);
+        let res = resolver
+            .resolve(&svc_dir.join("main.go"), "github.com/acme/user-service")
+            .unwrap();
+        assert_eq!(res.as_directory(), Some(normalize_path(&svc_dir).as_path()));
+    }
+
+    #[test]
+    fn test_parse_go_mod_strips_comments_and_versions_on_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let mod_path = dir.path().join("go.mod");
+        fs::write(
+            &mod_path,
+            "module github.com/acme/app // main module\n\
+             replace github.com/foo/bar v1.2.3 => ../bar // local fork\n\
+             replace (\n\
+             \texample.com/baz v0.1.0 => ./baz v0.2.0 // block entry\n\
+             )\n",
+        )
+        .unwrap();
+
+        let info = parse_go_mod(&mod_path).unwrap();
+        assert_eq!(info.name, "github.com/acme/app");
+        assert_eq!(
+            info.replacements
+                .get("github.com/foo/bar")
+                .map(String::as_str),
+            Some("../bar")
+        );
+        assert_eq!(
+            info.replacements.get("example.com/baz").map(String::as_str),
+            Some("./baz")
+        );
+    }
+
+    #[test]
+    fn test_go_missing_local_package_returns_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("go.mod"), "module github.com/acme/app\n").unwrap();
+        let resolver = GoResolver::new(root);
+        let err = resolver
+            .resolve(&root.join("main.go"), "github.com/acme/app/does/not/exist")
+            .unwrap_err();
+        assert!(matches!(err, ResolverError::NotFound { .. }));
+    }
 }

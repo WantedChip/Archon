@@ -92,23 +92,64 @@ impl RustResolver {
     }
 
     fn discover_members_from_pattern(&mut self, pattern: &str) {
-        if pattern.ends_with("/*") {
-            let base_dir = self.workspace_root.join(pattern.trim_end_matches("/*"));
-            if let Ok(entries) = fs::read_dir(base_dir) {
-                for entry in entries.flatten() {
-                    let sub_dir = entry.path();
-                    if sub_dir.is_dir() && sub_dir.join("Cargo.toml").is_file() {
-                        if let Some(info) = parse_crate_cargo_toml(&sub_dir) {
-                            self.crates.insert(info.normalized_name.clone(), info);
-                        }
-                    }
-                }
-            }
-        } else {
+        let norm_pattern = pattern.replace('\\', "/");
+        let norm_pattern = norm_pattern.trim_start_matches("./");
+        let is_glob = norm_pattern.contains('*')
+            || norm_pattern.contains('?')
+            || norm_pattern.contains('[')
+            || norm_pattern.contains('{');
+
+        if !is_glob {
             let member_dir = self.workspace_root.join(pattern);
             if member_dir.join("Cargo.toml").is_file() {
                 if let Some(info) = parse_crate_cargo_toml(&member_dir) {
                     self.crates.insert(info.normalized_name.clone(), info);
+                }
+            }
+            return;
+        }
+
+        let matcher = match globset::Glob::new(norm_pattern) {
+            Ok(g) => g.compile_matcher(),
+            Err(_) => return,
+        };
+
+        let max_depth = if norm_pattern.contains("**") {
+            8
+        } else {
+            norm_pattern.split('/').count().max(1)
+        };
+
+        let mut stack = vec![(self.workspace_root.clone(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if depth >= max_depth {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let sub_dir = entry.path();
+                if !sub_dir.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with('.') || name_str == "target" || name_str == "node_modules" {
+                    continue;
+                }
+                let rel = sub_dir
+                    .strip_prefix(&self.workspace_root)
+                    .unwrap_or(&sub_dir)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if matcher.is_match(&rel) && sub_dir.join("Cargo.toml").is_file() {
+                    if let Some(info) = parse_crate_cargo_toml(&sub_dir) {
+                        self.crates.insert(info.normalized_name.clone(), info);
+                    }
+                }
+                if depth + 1 < max_depth {
+                    stack.push((sub_dir, depth + 1));
                 }
             }
         }
@@ -116,16 +157,22 @@ impl RustResolver {
 
     /// Identify which crate contains the given source file.
     pub fn find_enclosing_crate(&self, source_file: &Path) -> Option<&RustCrateInfo> {
+        let source_key = comparable_path_key(source_file);
         let mut best_match: Option<(&RustCrateInfo, usize)> = None;
 
         for crate_info in self.crates.values() {
-            if source_file.starts_with(&crate_info.root_dir) {
-                let len = crate_info.root_dir.as_os_str().len();
-                if let Some((_, best_len)) = best_match {
-                    if len > best_len {
-                        best_match = Some((crate_info, len));
-                    }
-                } else {
+            let crate_key = comparable_path_key(&crate_info.root_dir);
+            let is_inside = source_key == crate_key
+                || source_key
+                    .strip_prefix(&crate_key)
+                    .is_some_and(|rest| rest.starts_with('/'));
+            if is_inside {
+                let len = crate_key.len();
+                let is_better = match best_match {
+                    Some((_, best_len)) => len > best_len,
+                    None => true,
+                };
+                if is_better {
                     best_match = Some((crate_info, len));
                 }
             }
@@ -271,11 +318,8 @@ impl RustResolver {
 
     /// Resolve an external `mod foo;` declaration.
     fn resolve_mod_declaration(&self, source_file: &Path, mod_name: &str) -> Option<PathBuf> {
-        let clean_name = mod_name
-            .trim_start_matches("pub ")
-            .trim_start_matches("pub(crate) ")
-            .trim_start_matches("pub(super) ")
-            .trim_start_matches("mod ")
+        let clean_name = strip_mod_prefix(mod_name)
+            .unwrap_or(mod_name)
             .trim_matches(';')
             .trim();
 
@@ -326,8 +370,8 @@ impl PathResolver for RustResolver {
             ));
         }
 
-        // 1. Mod declaration (e.g. `mod foo;` or `foo` from AST module clause)
-        if trimmed.starts_with("mod ") || trimmed.starts_with("pub mod ") {
+        // 1. Mod declaration (e.g. `mod foo;`, `pub mod foo;`, `pub(crate) mod foo;`, `pub(super) mod foo;`, `pub(in ...) mod foo;`)
+        if strip_mod_prefix(trimmed).is_some() {
             if let Some(found) = self.resolve_mod_declaration(source_file, trimmed) {
                 return Ok(ResolvedPath::file(found, trimmed));
             }
@@ -460,4 +504,86 @@ pub fn parse_crate_cargo_toml(crate_dir: &Path) -> Option<RustCrateInfo> {
         lib_path,
         bin_path,
     })
+}
+
+fn strip_mod_prefix(trimmed: &str) -> Option<&str> {
+    if let Some(rest) = trimmed.strip_prefix("mod ") {
+        return Some(rest);
+    }
+    if let Some(rest) = trimmed.strip_prefix("pub ") {
+        return rest.trim_start().strip_prefix("mod ");
+    }
+    if let Some(rest) = trimmed.strip_prefix("pub(") {
+        let (_, after_paren) = rest.split_once(')')?;
+        return after_paren.trim_start().strip_prefix("mod ");
+    }
+    None
+}
+
+fn comparable_path_key(path: &Path) -> String {
+    let norm = fs::canonicalize(path).unwrap_or_else(|_| normalize_path(path));
+    let s = norm.to_string_lossy().replace('\\', "/");
+    let s = s.strip_prefix("//?/").unwrap_or(&s);
+    let s = s.trim_end_matches('/');
+    if cfg!(windows) {
+        s.to_ascii_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rust_mod_visibility_prefixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        let lib = root.join("src/lib.rs");
+        let internal = root.join("src/internal.rs");
+        fs::write(&lib, "").unwrap();
+        fs::write(&internal, "").unwrap();
+
+        let resolver = RustResolver::new(root);
+        for spec in [
+            "mod internal;",
+            "pub mod internal;",
+            "pub(crate) mod internal;",
+            "pub(super) mod internal;",
+            "pub(in crate::foo) mod internal;",
+        ] {
+            let resolved = resolver.resolve(&lib, spec).expect(spec);
+            assert_eq!(
+                resolved.as_file(),
+                Some(normalize_path(&internal).as_path())
+            );
+        }
+    }
+
+    #[test]
+    fn test_rust_workspace_glob_member_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"packages/*/rust\"]\n",
+        )
+        .unwrap();
+        let crate_dir = root.join("packages/alpha/rust");
+        fs::create_dir_all(crate_dir.join("src")).unwrap();
+        fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"alpha-rs\"\n",
+        )
+        .unwrap();
+        let lib = crate_dir.join("src/lib.rs");
+        fs::write(&lib, "").unwrap();
+
+        let resolver = RustResolver::new(root);
+        let enclosing = resolver.find_enclosing_crate(&lib).expect("crate found");
+        assert_eq!(enclosing.normalized_name, "alpha_rs");
+    }
 }

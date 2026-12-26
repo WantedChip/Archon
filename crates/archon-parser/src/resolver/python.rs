@@ -213,17 +213,7 @@ impl PythonResolver {
         let remainder = &specifier[dot_count..];
 
         // Determine current package directory
-        let source_is_init = source_file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(|name| name.starts_with("__init__."))
-            .unwrap_or(false);
-
-        let start_dir = if source_is_init {
-            source_file.parent().unwrap_or_else(|| Path::new("."))
-        } else {
-            source_file.parent().unwrap_or_else(|| Path::new("."))
-        };
+        let start_dir = source_file.parent().unwrap_or_else(|| Path::new("."));
 
         // Ascend `dot_count - 1` directories
         let mut target_dir = start_dir.to_path_buf();

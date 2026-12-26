@@ -58,7 +58,7 @@ impl RustParser {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() == "visibility_modifier" {
-                let text = &source[child.byte_range()];
+                let text = crate::error::safe_node_text(source, &child);
                 return Self::classify_visibility(text);
             }
         }
