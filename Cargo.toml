@@ -13,19 +13,25 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.80"
 authors = ["WantedChip"]
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/WantedChip/archon"
+homepage = "https://github.com/WantedChip/archon"
+documentation = "https://github.com/WantedChip/archon"
+readme = "README.md"
+keywords = ["architecture", "linter", "ast", "dependency-graph", "monorepo"]
+categories = ["development-tools", "command-line-utilities"]
 
 [workspace.dependencies]
 # Internal workspace crates
-archon-core = { path = "crates/archon-core", version = "0.1.0" }
-archon-parser = { path = "crates/archon-parser", version = "0.1.0" }
-archon-lsp = { path = "crates/archon-lsp", version = "0.1.0" }
-archon-cli = { path = "crates/archon-cli", version = "0.1.0" }
-generator = { path = "benches/generator", version = "0.1.0" }
+archon-core = { path = "crates/archon-core", version = "1.0.0" }
+archon-parser = { path = "crates/archon-parser", version = "1.0.0" }
+archon-lsp = { path = "crates/archon-lsp", version = "1.0.0" }
+archon-cli = { path = "crates/archon-cli", version = "1.0.0" }
+generator = { path = "benches/generator", version = "1.0.0" }
 criterion = { version = "0.5", features = ["html_reports"] }
 
 # External shared dependencies

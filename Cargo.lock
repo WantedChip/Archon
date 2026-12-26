@@ -89,7 +89,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "archon-benches"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "archon-cli",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "archon-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "archon-core",
@@ -115,7 +115,6 @@ dependencies = [
  "globset",
  "ignore",
  "jsonschema",
- "memmap2",
  "predicates",
  "rayon",
  "serde",
@@ -128,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "archon-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bincode",
  "globset",
@@ -143,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "archon-e2e-tests"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "archon-cli",
@@ -160,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "archon-fuzz"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "archon-core",
  "archon-parser",
@@ -171,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "archon-lsp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "archon-core",
@@ -187,9 +186,10 @@ dependencies = [
 
 [[package]]
 name = "archon-parser"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "archon-core",
+ "globset",
  "memmap2",
  "rayon",
  "serde",
@@ -206,12 +206,11 @@ dependencies = [
 
 [[package]]
 name = "archon-wasm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "archon-core",
  "serde",
  "serde-wasm-bindgen",
- "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -738,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "generator"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "archon-core",
